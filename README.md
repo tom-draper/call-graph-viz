@@ -8,6 +8,8 @@ Each node is a Python function and the directed connections drawn between them r
 
 ## Usage
 
+Requires Node.js and Python 3.10 or newer. Your code is only parsed, never run.
+
 Install npm dependencies:
 
 ```bash
@@ -28,12 +30,18 @@ node main <filename>.py
 If available, include other Python files imported by the specified Python file. Defaults to true.
 
 ```bash
-node main <filename>.py -stdlib false
+node main <filename>.py -imports false
 ```
 
 #### stdlib flag (Boolean)
 Include functions of the Python Standard Library. Defaults to false.
 
 ```bash
-node main <filename>.py -imports true
+node main <filename>.py -stdlib true
+```
+
+## Tests
+
+```bash
+npm test
 ```
