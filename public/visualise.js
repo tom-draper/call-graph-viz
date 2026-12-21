@@ -1,230 +1,316 @@
-function isClassName(name) {
-  // Private functions start with an underscore, but are not classes
-  return /^_*[A-Z]/.test(name);
+const FUNCTION_COLOUR = { background: "#94a3b8", border: "#64748b" };
+const EXTERNAL_COLOUR = { background: "#f8fafc", border: "#94a3b8" };
+
+const byId = (id) => document.getElementById(id);
+
+function element(tag, className, text) {
+  const created = document.createElement(tag);
+  created.className = className;
+  created.textContent = text;
+  return created;
 }
 
-function getClass(func) {
-  let parts = func.split(".");
-  for (let part of parts) {
-    if (isClassName(part)) {
-      return part;
-    }
-  }
-  return null;
+function plural(count, noun) {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
-function randomColor() {
-  return (
-    "#" +
-    Math.floor(Math.random() * 16777215)
-      .toString(16)
-      .padStart(6, "0")
-      .toUpperCase()
-  );
-}
-
-// From https://gist.github.com/bendc/76c48ce53299e6078a76
-
-const randomInt = (min, max) => {
-  return Math.floor(Math.random() * (max - min + 1)) + min;
-};
-
-function randomColour() {
-  let h = randomInt(0, 360);
-  let s = randomInt(25, 70);
-  let l = randomInt(10, 85);
-  let colour = `hsl(${h},${s}%,${l}%)`;
-  let highlight = `hsl(${h},${s}%,${l * 0.9}%)`; // Darker
-  return [colour, highlight];
-}
-
-function newShade(colour, amount) {
-  return (
-    "#" +
-    colour
-      .replace(/^#/, "")
-      .replace(/../g, (colour) =>
-        (
-          "0" +
-          Math.min(255, Math.max(0, parseInt(colour, 16) + amount)).toString(16)
-        ).substr(-2)
-      )
-  );
-}
-
-function selectColour(colours) {
-  let colour = null;
-  if (colours.length <= 0) {
-    colour = randomColor();
-  } else {
-    let i = randomInt(0, colours.length - 1);
-    colour = colours.splice(i, 1)[0]; // Remove from list
-  }
-  return colour;
-}
-
-function addBanner(classes) {
-  let banner = document.getElementById("banner");
-  banner.innerHTML = "";
-  for (let funcClass in classes) {
-    let htmlString =
-      '<div class="function-class" style="background-color:' +
-      classes[funcClass] +
-      '">' +
-      funcClass +
-      "</div>";
-    banner.innerHTML += htmlString;
-  }
-}
-
-function buildNextNode(id, func, groups, classes, counts, colours) {
-  let nextNode = null;
-
-  let parts = func.split(".");
-  let label = parts[parts.length - 1];
-  let funcClass = getClass(func);
-
-  if (funcClass != null) {
-    nextNode = { id: id, label: label, group: funcClass, value: counts };
-    if (!(funcClass in groups)) {
-      let colour = selectColour(colours);
-      let highlight = newShade(colour, -70);
-      groups[funcClass] = {
-        useDefaultGroups: true,
-        color: {
-          border: highlight,
-          background: colour,
-        },
-      };
-      classes[funcClass] = colour;
-    }
-  } else {
-    nextNode = { id: id, label: label, value: counts };
-  }
-
-  return nextNode;
-}
-
-function globalCall(callingFunc) {
-  // Check if function was called from outside any function/class
-  return callingFunc == "";
-}
-
-function createEdges(callCounts, nodeIds) {
-  let e = [];
-  for (const func in callCounts) {
-    let [from, to] = func.split("->");
-    // If the function was called at the top level of the file, outside of any
-    // functions then 'from' is the name of a Python file and is not an existing node
-    // No edge will be made -> 'to' may be a floating node
-    if (!globalCall(from)) {
-      let count = callCounts[func];
-      // console.log('Edge', from, to, { from: nodeIds[from], to: nodeIds[to], value: count })
-      e.push({ from: nodeIds[from], to: nodeIds[to], value: count });
-    }
-  }
-  let edges = new vis.DataSet(e);
-  return edges;
-}
-
-function createNodes(funcCalls, funcCounts) {
-  let colours = [
-    "#ffa609", // Orange
-    "#6f6cfe", // Purple
-    // "#7ce03b", // Green
-    // "#ED2939", // Red
-    // "#fefd05", // Yellow
-    "#00468C", // Blue
-    // "#fb7f81", // Salmon
-    // "#800000", // Maroon
-    "#008080", // Teal
-    // "#008000", // Dark green
-    "#C71585",
-    "#FF00FF",
-    "#00FFFF",
-  ];
-
-  // No prototype, so that names such as "constructor" are not already present
-  let nodeIds = Object.create(null);
-  let id = 0;
-  let groups = {};
-  let classes = {};
-  let n = [];
-  for (const callingFunc in funcCalls) {
-    // If called function was not called from within another function
-    if (!(callingFunc in nodeIds) && !globalCall(callingFunc)) {
-      // Add defined function as node
-      let count = funcCounts[callingFunc];
-
-      let nextNode = buildNextNode(
-        id,
-        callingFunc,
-        groups,
-        classes,
-        count,
-        colours
-      );
-
-      n.push(nextNode);
-      nodeIds[callingFunc] = id;
-      id += 1;
-    }
-
-    // Add any new called functions as nodes
-    for (const calledFunc of funcCalls[callingFunc]) {
-      if (!(calledFunc in nodeIds)) {
-        let count = funcCounts[calledFunc];
-
-        let nextNode = buildNextNode(
-          id,
-          calledFunc,
-          groups,
-          classes,
-          count,
-          colours
-        );
-
-        n.push(nextNode);
-        nodeIds[calledFunc] = id;
-        id += 1;
+function fillList(list, items) {
+  // Each item is a button, with an optional colour and count
+  list.replaceChildren(
+    ...items.map(({ text, title, colour, count, onClick }) => {
+      const button = element("button", "", "");
+      button.type = "button";
+      button.title = title ?? text;
+      if (colour) {
+        const swatch = element("span", "swatch", "");
+        swatch.style.background = colour.background;
+        swatch.style.border = `1px solid ${colour.border}`;
+        button.append(swatch);
       }
-    }
-  }
-  let nodes = new vis.DataSet(n);
-  return [nodes, nodeIds, groups, classes];
+      button.append(element("span", "name", text));
+      if (count !== undefined) {
+        button.append(element("span", "count", count));
+      }
+      button.addEventListener("click", onClick);
+      const item = document.createElement("li");
+      item.append(button);
+      return item;
+    })
+  );
 }
 
-function createNetwork(nodes, edges, groups) {
-  let container = document.getElementById("mynetwork");
+function describeLocation(node) {
+  return node.external
+    ? "Defined outside of the analysed code"
+    : `${node.file}:${node.line}`;
+}
 
-  let data = {
-    nodes: nodes,
-    edges: edges,
-  };
-  let options = {
-    layout: { improvedLayout: false },
-    groups: groups,
-    edges: {
-      value: 1,
-      color: { opacity: 0.65, inherit: "from" },
-      arrows: { to: { enabled: true, scaleFactor: 0.5 } },
-    },
-    nodes: { shape: "dot", value: 2, opacity: 0.85, borderWidth: 1 },
-  };
-
-  new vis.Network(container, data, options); // Displays network
+function describeNode(node) {
+  return [
+    node.name,
+    describeLocation(node),
+    `Called from ${plural(countCalls(node), "place")}`,
+  ].join("\n");
 }
 
 function visualise(data) {
-  let funcCalls = data.funcCalls;
-  let funcCounts = data.funcCounts;
-  let callCounts = data.callCounts;
+  const graph = buildGraph(data);
+  const allNodes = [...graph.nodes.values()];
+  const classes = groupByClass(allNodes);
+  const colours = assignColours(classes.keys());
 
-  let [nodes, nodeIds, groups, classes] = createNodes(funcCalls, funcCounts);
+  const colourOf = (node) => {
+    const colour = colours.get(node.class) ?? FUNCTION_COLOUR;
+    return node.external && node.class
+      ? { ...EXTERNAL_COLOUR, border: colour.border }
+      : node.external
+        ? EXTERNAL_COLOUR
+        : colour;
+  };
 
-  addBanner(classes);
+  const nodes = new vis.DataSet(
+    allNodes.map((node) => ({
+      id: node.name,
+      label: node.label,
+      title: describeNode(node),
+      value: countCalls(node) + node.callees.size,
+      color: { ...colourOf(node), highlight: colourOf(node) },
+      shapeProperties: { borderDashes: node.external ? [3, 3] : false },
+    }))
+  );
+  const edges = new vis.DataSet(
+    graph.edges.map((edge, id) => ({
+      id,
+      from: edge.from,
+      to: edge.to,
+      value: edge.count,
+      dashes: edge.implicit,
+      title: edge.implicit
+        ? `${edge.from} runs its __init__`
+        : `${edge.from} calls ${edge.to} from ${plural(edge.count, "place")}`,
+      color: {
+        color: colourOf(graph.nodes.get(edge.from)).border,
+        inherit: false,
+        opacity: 0.6,
+      },
+    }))
+  );
 
-  let edges = createEdges(callCounts, nodeIds);
+  const network = new vis.Network(
+    byId("network"),
+    { nodes, edges },
+    {
+      layout: { improvedLayout: false, randomSeed: 1 },
+      nodes: {
+        shape: "dot",
+        borderWidth: 1.5,
+        scaling: { min: 8, max: 34, label: { min: 13, max: 22 } },
+        font: { color: "#1e293b", strokeWidth: 3, strokeColor: "#ffffff" },
+      },
+      edges: {
+        arrows: { to: { enabled: true, scaleFactor: 0.5 } },
+        scaling: { min: 1, max: 7 },
+        smooth: graph.edges.length < 1500,
+      },
+      interaction: {
+        hover: true,
+        tooltipDelay: 150,
+        hideEdgesOnDrag: graph.edges.length > 1500,
+      },
+      physics: {
+        barnesHut: { springLength: 110, avoidOverlap: 0.2 },
+        stabilization: { iterations: allNodes.length > 1000 ? 150 : 500 },
+      },
+    }
+  );
 
-  createNetwork(nodes, edges, groups);
+  // Only part of the graph is shown while something is in focus
+  let focus = null; // The names to show, and the selected function if any
+
+  function updateVisible() {
+    const hideExternal = byId("hide-external").checked;
+    const isVisible = (node) =>
+      (!focus || focus.names.has(node.name)) &&
+      (!hideExternal || !node.external || node.name === focus?.selected);
+    const visible = new Set(allNodes.filter(isVisible).map((node) => node.name));
+
+    nodes.update(
+      allNodes.map(({ name }) => ({ id: name, hidden: !visible.has(name) }))
+    );
+    edges.update(
+      graph.edges.map(({ from, to }, id) => {
+        const selected = focus?.selected;
+        const inFocus = !selected || from === selected || to === selected;
+        return { id, hidden: !(inFocus && visible.has(from) && visible.has(to)) };
+      })
+    );
+    byId("show-all").hidden = !focus;
+    network.setSize("100%", "100%"); // The details panel may have opened or closed
+    if (visible.size > 0) {
+      network.fit({ nodes: [...visible], maxZoomLevel: 1.4, animation: { duration: 350 } });
+    }
+  }
+
+  function showAll() {
+    focus = null;
+    network.unselectAll();
+    byId("selected").hidden = true;
+    updateVisible();
+  }
+
+  function showGroup(names) {
+    focus = { names: new Set(names), selected: null };
+    network.unselectAll();
+    byId("selected").hidden = true;
+    updateVisible();
+  }
+
+  function select(name) {
+    focus = { names: getNeighbours(graph, name), selected: name };
+    showDetails(graph.nodes.get(name));
+    updateVisible();
+    network.selectNodes([name], false);
+  }
+
+  const nodeItem = (name, count) => ({
+    text: graph.nodes.get(name).label,
+    title: name,
+    colour: colourOf(graph.nodes.get(name)),
+    count,
+    onClick: () => select(name),
+  });
+
+  function showDetails(node) {
+    const panel = byId("selected");
+    const kind = { class: "Class", function: "Function", external: "External" };
+    panel.replaceChildren(
+      element("h2", "", node.name),
+      element("p", "", `${kind[node.kind]}. ${describeLocation(node)}`),
+      element("p", "", `Called from ${plural(countCalls(node), "place")}`)
+    );
+    if (node.topLevelCalls > 0) {
+      panel.append(
+        element("p", "", `${node.topLevelCalls} of those outside of any function`)
+      );
+    }
+    for (const [heading, related] of [
+      ["Called by", node.callers],
+      ["Calls", node.callees],
+    ]) {
+      if (related.size > 0) {
+        const list = element("ul", "names", "");
+        fillList(list, [...related].map(([name, count]) => nodeItem(name, count)));
+        panel.append(element("h3", "", heading), list);
+      }
+    }
+    panel.scrollTop = 0;
+    panel.hidden = false;
+  }
+
+  function addClasses() {
+    const members = [...classes]
+      .map(([name, group]) => ({ name, group, label: getLabel(name, name) }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+    fillList(
+      byId("classes").querySelector("ul"),
+      members.map(({ name, group, label }) => ({
+        text: label,
+        title: name,
+        colour: colours.get(name),
+        count: group.length,
+        onClick: () => showGroup(group.map((node) => node.name)),
+      }))
+    );
+    byId("classes").hidden = members.length === 0;
+  }
+
+  function addSearch() {
+    const input = byId("search");
+    const update = () => {
+      const found = search(graph, input.value);
+      fillList(byId("results"), found.map((node) => ({
+        ...nodeItem(node.name),
+        text: node.name,
+      })));
+      if (input.value.trim() && found.length === 0) {
+        byId("results").append(element("li", "hint", "No functions found"));
+      }
+      return found;
+    };
+    input.addEventListener("input", update);
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        const [first] = update();
+        if (first) {
+          select(first.name);
+        }
+      }
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "/" && document.activeElement !== input) {
+        event.preventDefault();
+        input.focus();
+      } else if (event.key === "Escape") {
+        input.value = "";
+        update();
+        showAll();
+      }
+    });
+  }
+
+  addClasses();
+  addSearch();
+  const external = allNodes.filter((node) => node.external).length;
+  byId("summary").textContent =
+    plural(allNodes.length - external, "function") +
+    (external ? ` and ${external} external` : "");
+  byId("hide-external").addEventListener("change", updateVisible);
+  byId("show-all").addEventListener("click", showAll);
+  network.on("click", ({ nodes: [name] }) => {
+    if (name !== undefined) {
+      select(name);
+    } else if (focus) {
+      showAll();
+    }
+  });
+
+  // Nodes stay where they are once laid out, so that hiding some of them
+  // doesn't move the rest
+  const status = byId("status");
+  status.textContent = allNodes.length > 0 ? "Arranging" : "No functions found";
+  const finish = () => {
+    network.setOptions({ physics: false });
+    status.hidden = allNodes.length > 0;
+    if (focus) {
+      updateVisible();
+    } else {
+      network.fit();
+    }
+  };
+  network.once("stabilizationIterationsDone", finish);
 }
+
+function groupByClass(nodes) {
+  const classes = new Map();
+  for (const node of nodes) {
+    if (node.class) {
+      classes.set(node.class, [...(classes.get(node.class) ?? []), node]);
+    }
+  }
+  return classes;
+}
+
+async function load() {
+  const response = await fetch("data.json");
+  if (!response.ok) {
+    throw new Error(`the server responded with ${response.status}`);
+  }
+  return response.json();
+}
+
+load()
+  .then(visualise)
+  .catch((error) => {
+    byId("status").hidden = false;
+    byId("status").textContent = `Could not show the graph: ${error.message}`;
+  });
