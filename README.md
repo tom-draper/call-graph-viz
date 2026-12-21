@@ -16,13 +16,15 @@ Install npm dependencies:
 npm install
 ```
 
-Copy the Python code you wish to visualise into the <code>/code</code> directory.
-
-Run the <code>main.js</code> file using node, followed by the name of the Python file to visualise:
+Run the <code>main.js</code> file using node, followed by the path of the Python file to visualise:
 
 ```bash
-node main <filename>.py
+node main path/to/file.py
 ```
+
+Then open http://localhost:8080. Set the `PORT` environment variable to use a different port.
+
+Imports are looked up from the directory you run the command in, and from the file's own directory.
 
 ### Command Line Arguments
 
@@ -30,14 +32,14 @@ node main <filename>.py
 If available, include other Python files imported by the specified Python file. Defaults to true.
 
 ```bash
-node main <filename>.py -imports false
+node main path/to/file.py -imports false
 ```
 
 #### stdlib flag (Boolean)
 Include functions of the Python Standard Library. Defaults to false.
 
 ```bash
-node main <filename>.py -stdlib true
+node main path/to/file.py -stdlib true
 ```
 
 ## Tests

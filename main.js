@@ -2,11 +2,10 @@ const { spawnSync } = require("child_process");
 const path = require("path");
 const express = require("express");
 
-const CODE_DIR = path.join(__dirname, "code");
 const PUBLIC_DIR = path.join(__dirname, "public");
 
 const USAGE =
-  "Usage: node main [filename].py [-imports true|false] [-stdlib true|false]";
+  "Usage: call-graph-viz [path/to/file.py] [-imports true|false] [-stdlib true|false]";
 
 const FLAGS = {
   imports: "includeImports",
@@ -45,23 +44,19 @@ function parseArgs(args) {
   }
 
   if (options.file === null) {
-    console.log(
-      'Using default main.py\nRun "node main [filename].py" to specify a file within the code directory'
-    );
+    console.log(`Using default main.py\n${USAGE}`);
     options.file = "main.py";
   }
   return options;
 }
 
 function extract({ file, includeImports, includeStdLib }) {
-  // Write the call graph of a file to public/data.json
+  // Return the call graph of a file as JSON, or null if it can't be analysed
   const args = [
     path.join(__dirname, "extract.py"),
-    path.join(CODE_DIR, file),
+    path.resolve(file),
     "--root",
-    CODE_DIR,
-    "--output",
-    path.join(PUBLIC_DIR, "data.json"),
+    process.cwd(),
   ];
   if (!includeImports) {
     args.push("--no-imports");
@@ -74,21 +69,28 @@ function extract({ file, includeImports, includeStdLib }) {
   const commands =
     process.platform === "win32" ? ["py", "python"] : ["python3", "python"];
   for (const command of commands) {
-    const result = spawnSync(command, args, { stdio: "inherit" });
+    const result = spawnSync(command, args, {
+      stdio: ["ignore", "pipe", "inherit"],
+      encoding: "utf8",
+      maxBuffer: Infinity,
+    });
     if (result.error?.code === "ENOENT") {
       continue; // Not installed under this name
     }
     if (result.error) {
       throw result.error;
     }
-    return result.status === 0;
+    return result.status === 0 ? result.stdout : null;
   }
   throw new Error("Python 3.10 or newer is required, but was not found");
 }
 
-function serve() {
+function serve(data) {
   const port = process.env.PORT || 8080;
   const app = express();
+  app.get("/data.json", (req, res) => {
+    res.type("json").send(data);
+  });
   app.use(express.static(PUBLIC_DIR));
 
   const server = app.listen(port);
@@ -102,9 +104,15 @@ function serve() {
 }
 
 function main() {
+  const args = process.argv.slice(2);
+  if (args.includes("-h") || args.includes("--help")) {
+    console.log(USAGE);
+    return;
+  }
+
   let options;
   try {
-    options = parseArgs(process.argv.slice(2));
+    options = parseArgs(args);
   } catch (error) {
     console.error(`Error: ${error.message}\n${USAGE}`);
     process.exitCode = 1;
@@ -112,10 +120,11 @@ function main() {
   }
 
   try {
-    if (extract(options)) {
-      serve();
-    } else {
+    const data = extract(options);
+    if (data === null) {
       process.exitCode = 1;
+    } else {
+      serve(data);
     }
   } catch (error) {
     console.error("Error:", error.message);
