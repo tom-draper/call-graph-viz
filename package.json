@@ -2,6 +2,7 @@
   "name": "call-graph-viz",
   "version": "1.0.0",
   "description": "Visualise the function call graph of a Python program",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/tom-draper/call-graph-viz.git"
