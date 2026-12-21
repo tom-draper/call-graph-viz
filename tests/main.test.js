@@ -4,25 +4,33 @@ const { parseArgs } = require("../main.js");
 
 test("defaults to including imports but not the standard library", () => {
   assert.deepStrictEqual(parseArgs(["app"]), {
-    file: "app.py",
+    target: "app.py",
     includeImports: true,
     includeStdLib: false,
+    depth: 3,
   });
 });
 
 test("flags can be given with or without a filename", () => {
-  const expected = { includeImports: false, includeStdLib: true };
+  const expected = { includeImports: false, includeStdLib: true, depth: 3 };
   const flags = ["-imports", "false", "--stdlib", "True"];
-  assert.deepStrictEqual(parseArgs(flags), { file: "main.py", ...expected });
+  assert.deepStrictEqual(parseArgs(flags), { target: "main.py", ...expected });
   assert.deepStrictEqual(parseArgs([...flags, "app.py"]), {
-    file: "app.py",
+    target: "app.py",
     ...expected,
   });
+});
+
+test("folders can be given", () => {
+  assert.strictEqual(parseArgs([__dirname]).target, __dirname);
+  assert.strictEqual(parseArgs([__filename]).target, __filename + ".py");
 });
 
 test("invalid arguments are rejected", () => {
   assert.throws(() => parseArgs(["-imports"]), /true or false/);
   assert.throws(() => parseArgs(["-stdlib", "maybe"]), /true or false/);
+  assert.throws(() => parseArgs(["-depth", "-1"]), /whole number/);
+  assert.throws(() => parseArgs(["-constructor", "true"]), /Unknown flag/);
   assert.throws(() => parseArgs(["-unknown", "true"]), /Unknown flag/);
   assert.throws(() => parseArgs(["a.py", "b.py"]), /Unexpected argument/);
 });

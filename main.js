@@ -1,20 +1,28 @@
 #!/usr/bin/env node
 const { spawnSync } = require("child_process");
+const fs = require("fs");
 const path = require("path");
 const express = require("express");
 
 const PUBLIC_DIR = path.join(__dirname, "public");
 
-const USAGE =
-  "Usage: call-graph-viz [path/to/file.py] [-imports true|false] [-stdlib true|false]";
+const USAGE = `Usage: call-graph-viz [file or folder] [flags]
 
-const FLAGS = {
-  imports: "includeImports",
-  import: "includeImports",
-  stdlib: "includeStdLib",
-  standardlib: "includeStdLib",
-  standardlibrary: "includeStdLib",
-};
+  -imports true|false  Include other local files that are imported (default: true)
+  -depth <number>      How many levels of imports to follow (default: 3)
+  -stdlib true|false   Include the Python Standard Library (default: false)`;
+
+const INCLUDE_IMPORTS = { option: "includeImports", parse: parseBoolean };
+const INCLUDE_STDLIB = { option: "includeStdLib", parse: parseBoolean };
+
+const FLAGS = new Map([
+  ["imports", INCLUDE_IMPORTS],
+  ["import", INCLUDE_IMPORTS],
+  ["stdlib", INCLUDE_STDLIB],
+  ["standardlib", INCLUDE_STDLIB],
+  ["standardlibrary", INCLUDE_STDLIB],
+  ["depth", { option: "depth", parse: parseCount }],
+]);
 
 function parseBoolean(flag, value) {
   if (["true", "t"].includes(value?.toLowerCase())) {
@@ -26,47 +34,70 @@ function parseBoolean(flag, value) {
   throw new Error(`${flag} must be followed by true or false`);
 }
 
+function parseCount(flag, value) {
+  if (!/^\d+$/.test(value ?? "")) {
+    throw new Error(`${flag} must be followed by a whole number`);
+  }
+  return Number(value);
+}
+
+function isFolder(target) {
+  return fs.statSync(target, { throwIfNoEntry: false })?.isDirectory() ?? false;
+}
+
+function parseTarget(arg) {
+  // The .py extension is optional
+  if (arg.endsWith(".py") || (isFolder(arg) && !fs.existsSync(arg + ".py"))) {
+    return arg;
+  }
+  return arg + ".py";
+}
+
 function parseArgs(args) {
-  const options = { file: null, includeImports: true, includeStdLib: false };
+  const options = {
+    target: null,
+    includeImports: true,
+    includeStdLib: false,
+    depth: 3,
+  };
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg.startsWith("-")) {
-      const option = FLAGS[arg.replace(/^--?/, "")];
-      if (option === undefined) {
+      const flag = FLAGS.get(arg.replace(/^--?/, ""));
+      if (flag === undefined) {
         throw new Error(`Unknown flag ${arg}`);
       }
-      options[option] = parseBoolean(arg, args[++i]);
-    } else if (options.file === null) {
-      options.file = arg.endsWith(".py") ? arg : arg + ".py";
+      options[flag.option] = flag.parse(arg, args[++i]);
+    } else if (options.target === null) {
+      options.target = parseTarget(arg);
     } else {
       throw new Error(`Unexpected argument ${arg}`);
     }
   }
 
-  if (options.file === null) {
-    console.log(`Using default main.py\n${USAGE}`);
-    options.file = "main.py";
+  if (options.target === null) {
+    console.log("Using default main.py, run with --help for options");
+    options.target = "main.py";
   }
   return options;
 }
 
-function extract({ file, includeImports, includeStdLib }) {
-  // Return the call graph of a file as JSON, or null if it can't be analysed
+function extract({ target, includeImports, includeStdLib, depth }) {
+  // Return the call graph of a file or folder as JSON, or null if it can't be analysed
   const args = [
     path.join(__dirname, "extract.py"),
-    path.resolve(file),
+    path.resolve(target),
     "--root",
     process.cwd(),
+    "--depth",
+    includeImports ? depth : 0,
   ];
-  if (!includeImports) {
-    args.push("--depth", "0");
-  }
   if (includeStdLib) {
     args.push("--stdlib");
   }
 
-  console.log("Extracting:", file);
+  console.log("Extracting:", target);
   const commands =
     process.platform === "win32" ? ["py", "python"] : ["python3", "python"];
   for (const command of commands) {
