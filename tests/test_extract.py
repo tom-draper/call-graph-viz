@@ -292,6 +292,75 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual(data["funcCounts"], {"a": 2, "b": 2, "c": 0})
         self.assertEqual(data["callCounts"], {"a->b": 2})
 
+    def test_definitions(self):
+        data = self.graph(
+            """
+            import pkg.other
+            class Foo:
+                def go(self):
+                    def inner(): pass
+            def f(): pass
+            """,
+            {"pkg/other.py": "\ndef f(): pass"},
+        )
+        self.assertEqual(
+            data["definitions"],
+            {
+                "Foo": {"kind": "class", "class": "Foo", "file": "main.py", "line": 3},
+                "Foo.go": {
+                    "kind": "function",
+                    "class": "Foo",
+                    "file": "main.py",
+                    "line": 4,
+                },
+                "Foo.go.inner": {
+                    "kind": "function",
+                    "class": "Foo",
+                    "file": "main.py",
+                    "line": 5,
+                },
+                "main.f": {
+                    "kind": "function",
+                    "class": None,
+                    "file": "main.py",
+                    "line": 6,
+                },
+                "pkg.other.f": {
+                    "kind": "function",
+                    "class": None,
+                    "file": "pkg/other.py",
+                    "line": 2,
+                },
+            },
+        )
+
+    def test_uncalled(self):
+        data = self.graph("""
+            import ast
+            class Visitor(ast.NodeVisitor):
+                def visit_Name(self, node): pass
+            class Plain:
+                def __len__(self): return 1
+                def unused_method(self): pass
+                def dynamic(self): pass
+                @property
+                def size(self): return 1
+            @app.route("/")
+            def view(): pass
+            def callback(): pass
+            def called(): pass
+            def unused(): pass
+            def recursive(): recursive()
+            def test_something(): pass
+            register(callback)
+            called()
+            getattr(Plain(), "dynamic")()
+            Plain().size
+        """)
+        self.assertEqual(
+            data["uncalled"], ["Plain.unused_method", "unused", "recursive"]
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

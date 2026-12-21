@@ -34,6 +34,8 @@ BUILTIN_RETURNS = {
 }
 # Base classes that provide no methods worth attributing a call to
 MARKER_BASES = {"object", "abc.ABC", "typing.Protocol", "typing.Generic"}
+# Decorators that don't affect how a function gets called
+PLAIN_DECORATORS = {"staticmethod", "classmethod", "property", "override"}
 # How many imports to follow from the files being analysed
 DEFAULT_DEPTH = 3
 IGNORED_FOLDERS = {"__pycache__", "node_modules", "site-packages"}
@@ -114,11 +116,13 @@ class Scope:
 @dataclass(eq=False)
 class Module:
     name: str
+    file: str = ""
     is_package: bool = False
     scope: Scope = None
     star_imports: list = field(default_factory=list)
     definitions: list = field(default_factory=list)  # Function and class scopes
     calls: list = field(default_factory=list)  # (scope, ast.Call)
+    mentions: list = field(default_factory=list)  # (scope, name)
 
 
 class Project:
@@ -430,6 +434,22 @@ class Collector(ast.NodeVisitor):
                 Binding(node.lineno, "import", (name, alias.name, stdlib)),
             )
 
+    # Uses
+
+    def visit_Name(self, node):
+        if isinstance(node.ctx, ast.Load):
+            self.module.mentions.append((self.scope, node.id))
+
+    def visit_Attribute(self, node):
+        if isinstance(node.ctx, ast.Load):
+            self.module.mentions.append((self.scope, node.attr))
+        self.generic_visit(node)
+
+    def visit_Constant(self, node):
+        # Functions can be looked up by name, such as with getattr or __all__
+        if isinstance(node.value, str) and node.value.isidentifier():
+            self.module.mentions.append((self.scope, node.value))
+
     def visit_Call(self, node):
         self.module.calls.append((self.scope, node))
         self.generic_visit(node)
@@ -670,6 +690,19 @@ class Resolver:
                     return value
         return None
 
+    def has_external_base(self, scope, seen=()):
+        """Whether a class inherits from anything outside of the analysed files."""
+        for node in scope.node.bases:
+            base = self.resolve_annotation(node, scope.parent)
+            if isinstance(base, Instance):
+                parent = base.cls.scope
+                if parent not in seen:
+                    if self.has_external_base(parent, (*seen, scope)):
+                        return True
+            elif not (isinstance(base, External) and base.path in MARKER_BASES):
+                return True
+        return False
+
     # Calls
 
     def is_super(self, node, scope):
@@ -756,7 +789,8 @@ def load_module(project, name, path):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # Such as invalid escape sequences
         tree = ast.parse(path.read_bytes(), filename=str(path))
-    module = Module(name, is_package=path.name == "__init__.py")
+    file = path.relative_to(project.root).as_posix()
+    module = Module(name, file, is_package=path.name == "__init__.py")
     Collector(module, tree, project)
     return module, tree
 
@@ -819,6 +853,64 @@ def load_modules(path, root, depth):
     return modules
 
 
+def describe_definitions(modules, resolver):
+    """Return where each function and class is defined."""
+    details = {}
+    for module in modules.values():
+        for scope in module.definitions:
+            owner = resolver.enclosing_class(scope)
+            details.setdefault(
+                resolver.name(scope),
+                {
+                    "kind": scope.kind,
+                    "class": resolver.name(owner) if owner else None,
+                    "file": module.file,
+                    "line": scope.node.lineno,
+                },
+            )
+    return details
+
+
+def find_uncalled(modules, resolver, calls):
+    """Return the functions that nothing appears to use. This is only a hint, so
+    leaves out any that could plausibly be used by something out of sight."""
+    called = {
+        name
+        for caller, called_functions in calls.items()
+        for name in called_functions
+        if name != caller
+    }
+    mentions = {}
+    for module in modules.values():
+        for scope, name in module.mentions:
+            mentions.setdefault(name, []).append(scope)
+
+    def is_within(scope, outer):
+        while scope and scope is not outer:
+            scope = scope.parent
+        return scope is outer
+
+    uncalled = []
+    for module in modules.values():
+        for scope in module.definitions:
+            if scope.kind != "function" or resolver.name(scope) in called:
+                continue
+            name = scope.node.name
+            is_special = name.startswith("__") and name.endswith("__")
+            if is_special or name.startswith("test"):
+                continue
+            # Decorators often register a function to be called elsewhere
+            decorators = {getattr(d, "id", None) for d in scope.node.decorator_list}
+            if decorators - PLAIN_DECORATORS:
+                continue
+            if any(not is_within(user, scope) for user in mentions.get(name, ())):
+                continue
+            if scope.parent.kind == "class" and resolver.has_external_base(scope.parent):
+                continue
+            uncalled.append(resolver.name(scope))
+    return list(dict.fromkeys(uncalled))
+
+
 def extract(path, root=None, depth=DEFAULT_DEPTH, include_stdlib=False):
     path = Path(path)
     modules = load_modules(path, Path(root or path.parent), depth)
@@ -845,7 +937,13 @@ def extract(path, root=None, depth=DEFAULT_DEPTH, include_stdlib=False):
         func_counts.update(called_functions)
         call_counts.update(f"{caller}->{called}" for called in called_functions)
 
-    return {"funcCalls": calls, "funcCounts": func_counts, "callCounts": call_counts}
+    return {
+        "funcCalls": calls,
+        "funcCounts": func_counts,
+        "callCounts": call_counts,
+        "definitions": describe_definitions(modules, resolver),
+        "uncalled": find_uncalled(modules, resolver, calls),
+    }
 
 
 def main():
