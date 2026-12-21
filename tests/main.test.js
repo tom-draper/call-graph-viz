@@ -1,19 +1,25 @@
 const assert = require("node:assert");
 const test = require("node:test");
-const { parseArgs } = require("../main.js");
+const { createApp, listenOnFreePort, parseArgs } = require("../main.js");
 
 test("defaults to including imports but not the standard library", () => {
-  assert.deepStrictEqual(parseArgs(["app"]), {
+  assert.deepStrictEqual(parseArgs(["app", "-open", "true"]), {
     target: "app.py",
     includeImports: true,
     includeStdLib: false,
     depth: 3,
+    open: true,
   });
 });
 
 test("flags can be given with or without a filename", () => {
-  const expected = { includeImports: false, includeStdLib: true, depth: 3 };
-  const flags = ["-imports", "false", "--stdlib", "True"];
+  const expected = {
+    includeImports: false,
+    includeStdLib: true,
+    depth: 3,
+    open: false,
+  };
+  const flags = ["-imports", "false", "--stdlib", "True", "-open", "false"];
   assert.deepStrictEqual(parseArgs(flags), { target: "main.py", ...expected });
   assert.deepStrictEqual(parseArgs([...flags, "app.py"]), {
     target: "app.py",
@@ -33,4 +39,22 @@ test("invalid arguments are rejected", () => {
   assert.throws(() => parseArgs(["-constructor", "true"]), /Unknown flag/);
   assert.throws(() => parseArgs(["-unknown", "true"]), /Unknown flag/);
   assert.throws(() => parseArgs(["a.py", "b.py"]), /Unexpected argument/);
+});
+
+test("a busy port is skipped, and the graph is only served locally", async () => {
+  const app = createApp('{"funcCalls": {}}');
+  const servers = [];
+  try {
+    servers.push(await listenOnFreePort(app, 18080));
+    servers.push(await listenOnFreePort(app, servers[0].address().port));
+    const [first, second] = servers.map((server) => server.address());
+    assert.notStrictEqual(first.port, second.port);
+    assert.strictEqual(second.address, "127.0.0.1");
+
+    const response = await fetch(`http://127.0.0.1:${second.port}/data.json`);
+    assert.deepStrictEqual(await response.json(), { funcCalls: {} });
+  } finally {
+    servers.forEach((server) => server.close());
+    servers.forEach((server) => server.closeAllConnections?.());
+  }
 });
