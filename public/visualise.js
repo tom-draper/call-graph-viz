@@ -1,14 +1,13 @@
-function isUpperCase(str) {
-  return str === str.toUpperCase();
+function isClassName(name) {
+  // Private functions start with an underscore, but are not classes
+  return /^_*[A-Z]/.test(name);
 }
 
 function getClass(func) {
   let parts = func.split(".");
   for (let part of parts) {
-    if (part != null && part != "") {
-      if (isUpperCase(part[0])) {
-        return part;
-      }
+    if (isClassName(part)) {
+      return part;
     }
   }
   return null;
@@ -60,7 +59,6 @@ function selectColour(colours) {
   } else {
     let i = randomInt(0, colours.length - 1);
     colour = colours.splice(i, 1)[0]; // Remove from list
-    console.log(colour, colours);
   }
   return colour;
 }
@@ -90,7 +88,6 @@ function buildNextNode(id, func, groups, classes, counts, colours) {
     nextNode = { id: id, label: label, group: funcClass, value: counts };
     if (!(funcClass in groups)) {
       let colour = selectColour(colours);
-      console.log(colour);
       let highlight = newShade(colour, -70);
       groups[funcClass] = {
         useDefaultGroups: true,
@@ -147,7 +144,8 @@ function createNodes(funcCalls, funcCounts) {
     "#00FFFF",
   ];
 
-  let nodeIds = {};
+  // No prototype, so that names such as "constructor" are not already present
+  let nodeIds = Object.create(null);
   let id = 0;
   let groups = {};
   let classes = {};
