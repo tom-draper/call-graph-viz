@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-const { spawnSync } = require("child_process");
+const { spawn, spawnSync } = require("child_process");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const express = require("express");
 
@@ -12,7 +13,10 @@ const USAGE = `Usage: call-graph-viz [file or folder] [flags]
 
   -imports true|false  Include other local files that are imported (default: true)
   -depth <number>      How many levels of imports to follow (default: 3)
-  -stdlib true|false   Include the Python Standard Library (default: false)`;
+  -stdlib true|false   Include the Python Standard Library (default: false)
+  -open true|false     Open the graph in the browser (default: true in a terminal)
+
+Set the PORT environment variable to use a specific port.`;
 
 const INCLUDE_IMPORTS = { option: "includeImports", parse: parseBoolean };
 const INCLUDE_STDLIB = { option: "includeStdLib", parse: parseBoolean };
@@ -23,6 +27,7 @@ const FLAGS = new Map([
   ["stdlib", INCLUDE_STDLIB],
   ["standardlib", INCLUDE_STDLIB],
   ["standardlibrary", INCLUDE_STDLIB],
+  ["open", { option: "open", parse: parseBoolean }],
   ["depth", { option: "depth", parse: parseCount }],
 ]);
 
@@ -38,7 +43,7 @@ function parseBoolean(flag, value) {
 
 function parseCount(flag, value) {
   if (!/^\d+$/.test(value ?? "")) {
-    throw new Error(`${flag} must be followed by a whole number`);
+    throw new Error(`${flag} must be a whole number`);
   }
   return Number(value);
 }
@@ -61,6 +66,7 @@ function parseArgs(args) {
     includeImports: true,
     includeStdLib: false,
     depth: 3,
+    open: Boolean(process.stdout.isTTY),
   };
 
   for (let i = 0; i < args.length; i++) {
@@ -119,25 +125,74 @@ function extract({ target, includeImports, includeStdLib, depth }) {
   throw new Error("Python 3.10 or newer is required, but was not found");
 }
 
-function serve(data) {
-  const port = process.env.PORT || 8080;
+function createApp(data) {
   const app = express();
   app.get("/data.json", (req, res) => {
     res.type("json").send(data);
   });
   app.use(express.static(PUBLIC_DIR));
+  return app;
+}
 
-  const server = app.listen(port, HOST);
-  server.on("listening", () => {
-    console.log("Server started at: http://localhost:" + port);
-  });
-  server.on("error", (error) => {
-    console.error("Error: could not start server:", error.message);
-    process.exitCode = 1;
+function listen(app, port) {
+  return new Promise((resolve, reject) => {
+    const server = app.listen(port, HOST);
+    server.once("listening", () => resolve(server));
+    server.once("error", reject);
   });
 }
 
-function main() {
+async function listenOnFreePort(app, firstPort = 8080) {
+  for (let port = firstPort; port < firstPort + 20; port++) {
+    try {
+      return await listen(app, port);
+    } catch (error) {
+      if (!["EADDRINUSE", "EACCES"].includes(error.code)) {
+        throw error;
+      }
+    }
+  }
+  return listen(app, 0); // Any free port
+}
+
+function browserCommands(url) {
+  // Commands that may open a URL in the browser, in the order to try them
+  const windows = ["cmd.exe", ["/c", "start", url]];
+  if (process.platform === "win32") {
+    return [windows];
+  }
+  if (process.platform === "darwin") {
+    return [["open", [url]]];
+  }
+  const linux = ["xdg-open", [url]];
+  const isWSL = /microsoft/i.test(os.release());
+  return isWSL ? [["wslview", [url]], windows, linux] : [linux];
+}
+
+function openBrowser([next, ...rest]) {
+  if (next) {
+    const [command, args] = next;
+    const child = spawn(command, args, { stdio: "ignore", detached: true });
+    child.on("error", () => openBrowser(rest)); // Not installed
+    child.unref();
+  }
+}
+
+async function serve(data, { open }) {
+  const app = createApp(data);
+  // Only look for another port if one wasn't asked for
+  const port = process.env.PORT;
+  const server = await (port
+    ? listen(app, parseCount("PORT", port))
+    : listenOnFreePort(app));
+  const url = `http://localhost:${server.address().port}`;
+  console.log("Server started at:", url);
+  if (open) {
+    openBrowser(browserCommands(url));
+  }
+}
+
+async function main() {
   const args = process.argv.slice(2);
   if (args.includes("-h") || args.includes("--help")) {
     console.log(USAGE);
@@ -158,7 +213,7 @@ function main() {
     if (data === null) {
       process.exitCode = 1;
     } else {
-      serve(data);
+      await serve(data, options);
     }
   } catch (error) {
     console.error("Error:", error.message);
@@ -170,4 +225,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { parseArgs };
+module.exports = { createApp, listenOnFreePort, parseArgs };
