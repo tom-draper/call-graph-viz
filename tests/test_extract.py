@@ -1,0 +1,230 @@
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from extract import extract  # noqa: E402
+
+
+class ExtractTest(unittest.TestCase):
+    def graph(self, source, files=None, entry="main.py", newline="\n", **options):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, text in {entry: source, **(files or {})}.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                text = textwrap.dedent(text).replace("\n", newline)
+                path.write_bytes(text.encode())
+            return extract(root / entry, root, **options)
+
+    def calls(self, *args, **options):
+        return self.graph(*args, **options)["funcCalls"]
+
+    def test_line_endings(self):
+        source = "def a():\n    b()\n\ndef b(): pass\n"
+        for newline in ("\n", "\r\n", "\r"):
+            with self.subTest(newline=newline):
+                calls = self.calls(source, newline=newline)
+                self.assertEqual(calls, {"a": ["b"], "b": []})
+
+    def test_scope_ends_with_function(self):
+        calls = self.calls("""
+            def outer():
+                def inner():
+                    helper()
+                inner()
+
+            def helper(): pass
+
+            outer()
+        """)
+        self.assertEqual(calls["outer"], ["outer.inner"])
+        self.assertEqual(calls["outer.inner"], ["helper"])
+        self.assertEqual(calls["helper"], [])
+        self.assertEqual(calls[""], ["outer"])
+
+    def test_digits_one_liners_and_hash_in_string(self):
+        calls = self.calls("""
+            class Bar2:
+                def step2(self):
+                    x = "a # b"; done()
+            def done(): return Bar2().step2()
+        """)
+        self.assertEqual(calls["Bar2.step2"], ["done"])
+        self.assertCountEqual(calls["done"], ["Bar2", "Bar2.step2"])
+
+    def test_calls_in_strings_and_comments_are_ignored(self):
+        self.assertEqual(self.calls('"""foo()"""\n# bar()\n'), {})
+
+    def test_multiline_and_async_definitions(self):
+        calls = self.calls("""
+            async def a(
+                x=default(),
+            ):
+                await b(
+                    x)
+            async def b(x): pass
+            def default(): pass
+        """)
+        self.assertEqual(calls["a"], ["b"])
+        self.assertEqual(calls[""], ["default"])
+
+    def test_self_and_inheritance(self):
+        calls = self.calls("""
+            class Base:
+                def shared(self): pass
+                def over(self): pass
+            class Child(Base):
+                def over(self):
+                    super().over()
+                    self.shared()
+                    self.missing()
+                @classmethod
+                def make(cls):
+                    return cls()
+            def myself_go(myself):
+                myself.go()
+        """)
+        self.assertEqual(
+            calls["Child.over"], ["Base.over", "Base.shared", "Child.missing"]
+        )
+        self.assertEqual(calls["Child.make"], ["Child"])
+        self.assertEqual(calls["myself_go"], ["myself.go"])
+
+    def test_instance_types(self):
+        calls = self.calls("""
+            from typing import Optional
+            class Foo:
+                def go(self) -> "Foo": pass
+                @property
+                def twin(self) -> "Foo": pass
+            class Holder:
+                def __init__(self, foo: Foo):
+                    self.foo = foo
+                def run(self):
+                    self.foo.go()
+            def variable():
+                foo = None
+                foo = Foo()
+                foo.go().go()
+            def annotated(a: Foo, b: Optional[Foo], c: "Foo | None"):
+                a.go(); b.go(); c.twin.go()
+            def reassigned(x):
+                x = Foo()
+                x.go()
+                x = Holder(x)
+                x.run()
+        """)
+        self.assertEqual(calls["Holder.run"], ["Foo.go"])
+        self.assertEqual(calls["variable"], ["Foo", "Foo.go", "Foo.go"])
+        self.assertEqual(calls["annotated"], ["Foo.go"] * 3)
+        self.assertEqual(calls["reassigned"], ["Foo", "Foo.go", "Holder", "Holder.run"])
+
+    def test_parameter_shadowing_a_function(self):
+        calls = self.calls("""
+            def callback(): pass
+            def run(callback): callback()
+        """)
+        self.assertEqual(calls["run"], ["run.callback"])
+
+    def test_stdlib_is_excluded_by_default(self):
+        source = """
+            import json
+            import numpy as np
+            def f(items):
+                print(len(str(1)))
+                items.append(json.loads("1"))
+                np.zeros(3)
+        """
+        self.assertEqual(self.calls(source)["f"], ["numpy.zeros"])
+        self.assertCountEqual(
+            self.calls(source, include_stdlib=True)["f"],
+            ["print", "len", "str", "list.append", "json.loads", "numpy.zeros"],
+        )
+
+    def test_own_methods_named_like_builtins(self):
+        calls = self.calls("""
+            class Queue:
+                def append(self, x): pass
+            def f(unknown):
+                Queue().append(1)
+                [].append(1)
+                unknown.append(1)
+        """)
+        self.assertEqual(calls["f"], ["Queue.append", "Queue", "unknown.append"])
+
+    def test_imports(self):
+        source = """
+            import helper as h
+            from pkg.tools import Tool
+            from pkg import tools
+            from star import *
+            def f():
+                h.assist()
+                Tool().use()
+                tools.make()
+                shine()
+        """
+        files = {
+            "helper.py": "def assist(): pass",
+            "pkg/__init__.py": "",
+            "pkg/tools.py": "class Tool:\n  def use(self): pass\ndef make(): Tool()",
+            "star.py": "def shine(): pass",
+        }
+        calls = self.calls(source, files)
+        self.assertCountEqual(
+            calls["f"], ["assist", "Tool", "Tool.use", "make", "shine"]
+        )
+        self.assertEqual(calls["make"], ["Tool"])
+
+        calls = self.calls(source, files, include_imports=False)
+        self.assertEqual(list(calls), ["f"])
+        self.assertIn("helper.assist", calls["f"])
+
+    def test_relative_and_sibling_imports(self):
+        files = {"pkg/a.py": "def f(): pass", "pkg/json.py": "def load(): pass"}
+        source = """
+            from .a import f
+            import json
+            def g():
+                f()
+                json.load()
+        """
+        calls = self.calls(source, files, entry="pkg/main.py")
+        self.assertEqual(calls["g"], ["f", "load"])
+
+    def test_same_name_in_two_files(self):
+        calls = self.calls(
+            "import other\ndef f(): other.f()\ndef g(): pass",
+            {"other.py": "def f(): h()\ndef h(): pass"},
+        )
+        self.assertEqual(
+            calls, {"main.f": ["other.f"], "other.f": ["h"], "g": [], "h": []}
+        )
+
+    def test_broken_import_is_skipped(self):
+        calls = self.calls("import bad\ndef f(): bad.g()", {"bad.py": "def ("})
+        self.assertEqual(calls, {"f": ["bad.g"]})
+
+    def test_circular_bindings(self):
+        calls = self.calls("""
+            a = b
+            b = a
+            class C(C): pass
+            def f():
+                a.go()
+                C().go()
+        """)
+        self.assertEqual(calls["f"], ["a.go", "C.go", "C"])
+
+    def test_counts(self):
+        data = self.graph("def a():\n  b(); b()\ndef b(): pass\ndef c(): pass")
+        self.assertEqual(data["funcCounts"], {"a": 2, "b": 2, "c": 0})
+        self.assertEqual(data["callCounts"], {"a->b": 2})
+
+
+if __name__ == "__main__":
+    unittest.main()

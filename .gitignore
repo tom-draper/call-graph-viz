@@ -115,3 +115,7 @@ dist
 
 # TernJS port file
 .tern-port
+
+
+# Python cache
+__pycache__/
