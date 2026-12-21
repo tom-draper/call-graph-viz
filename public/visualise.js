@@ -333,6 +333,11 @@ function groupByClass(nodes) {
 }
 
 async function load() {
+  // Exported pages contain their data
+  const exported = byId("data");
+  if (exported) {
+    return JSON.parse(exported.textContent);
+  }
   const response = await fetch("data.json");
   if (!response.ok) {
     throw new Error(`the server responded with ${response.status}`);

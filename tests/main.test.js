@@ -1,6 +1,6 @@
 const assert = require("node:assert");
 const test = require("node:test");
-const { createApp, listenOnFreePort, parseArgs } = require("../main.js");
+const { createApp, listenOnFreePort, parseArgs, toHTML } = require("../main.js");
 
 test("defaults to including imports but not the standard library", () => {
   assert.deepStrictEqual(parseArgs(["app", "-open", "true"]), {
@@ -9,6 +9,7 @@ test("defaults to including imports but not the standard library", () => {
     includeStdLib: false,
     depth: 3,
     open: true,
+    exportTo: null,
   });
 });
 
@@ -18,6 +19,7 @@ test("flags can be given with or without a filename", () => {
     includeStdLib: true,
     depth: 3,
     open: false,
+    exportTo: null,
   };
   const flags = ["-imports", "false", "--stdlib", "True", "-open", "false"];
   assert.deepStrictEqual(parseArgs(flags), { target: "main.py", ...expected });
@@ -36,6 +38,8 @@ test("invalid arguments are rejected", () => {
   assert.throws(() => parseArgs(["-imports"]), /true or false/);
   assert.throws(() => parseArgs(["-stdlib", "maybe"]), /true or false/);
   assert.throws(() => parseArgs(["-depth", "-1"]), /whole number/);
+  assert.throws(() => parseArgs(["-export"]), /.html, .mmd or .json/);
+  assert.throws(() => parseArgs(["-export", "main.py"]), /.html, .mmd or .json/);
   assert.throws(() => parseArgs(["-constructor", "true"]), /Unknown flag/);
   assert.throws(() => parseArgs(["-unknown", "true"]), /Unknown flag/);
   assert.throws(() => parseArgs(["a.py", "b.py"]), /Unexpected argument/);
@@ -57,4 +61,12 @@ test("a busy port is skipped, and the graph is only served locally", async () =>
     servers.forEach((server) => server.close());
     servers.forEach((server) => server.closeAllConnections?.());
   }
+});
+
+test("exported pages include everything they need", () => {
+  const data = { funcCalls: { "</script>$&": ["$'"] } };
+  const html = toHTML(JSON.stringify(data));
+  assert.doesNotMatch(html, /<script src=|<link rel="stylesheet"/);
+  const [, json] = html.match(/<script id="data"[^>]*>(.*?)<\/script>/);
+  assert.deepStrictEqual(JSON.parse(json), data);
 });

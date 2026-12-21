@@ -4,6 +4,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const express = require("express");
+const { buildGraph, toMermaid } = require("./public/graph.js");
 
 // Only accept connections from this machine
 const HOST = "127.0.0.1";
@@ -15,6 +16,8 @@ const USAGE = `Usage: call-graph-viz [file or folder] [flags]
   -depth <number>      How many levels of imports to follow (default: 3)
   -stdlib true|false   Include the Python Standard Library (default: false)
   -open true|false     Open the graph in the browser (default: true in a terminal)
+  -export <file>       Save the graph to a .html, .mmd (Mermaid) or .json file
+                       instead of starting a server
 
 Set the PORT environment variable to use a specific port.`;
 
@@ -28,8 +31,23 @@ const FLAGS = new Map([
   ["standardlib", INCLUDE_STDLIB],
   ["standardlibrary", INCLUDE_STDLIB],
   ["open", { option: "open", parse: parseBoolean }],
+  ["export", { option: "exportTo", parse: parseExport }],
   ["depth", { option: "depth", parse: parseCount }],
 ]);
+
+// Ways to save the graph, by file extension
+const EXPORTERS = new Map([
+  [".html", toHTML],
+  [".mmd", (data) => toMermaid(buildGraph(JSON.parse(data)))],
+  [".json", (data) => data],
+]);
+
+function parseExport(flag, value) {
+  if (!EXPORTERS.has(path.extname(value ?? "").toLowerCase())) {
+    throw new Error(`${flag} must be followed by a .html, .mmd or .json file`);
+  }
+  return value;
+}
 
 function parseBoolean(flag, value) {
   if (["true", "t"].includes(value?.toLowerCase())) {
@@ -67,6 +85,7 @@ function parseArgs(args) {
     includeStdLib: false,
     depth: 3,
     open: Boolean(process.stdout.isTTY),
+    exportTo: null,
   };
 
   for (let i = 0; i < args.length; i++) {
@@ -123,6 +142,32 @@ function extract({ target, includeImports, includeStdLib, depth }) {
     return result.status === 0 ? result.stdout : null;
   }
   throw new Error("Python 3.10 or newer is required, but was not found");
+}
+
+function toHTML(data) {
+  // Return the page with everything it needs included, so it works on its own
+  const read = (file) => fs.readFileSync(path.join(PUBLIC_DIR, file), "utf8");
+  // A function name can't end the script early if it has no "<"
+  const json = data.replace(/</g, "\\u003c");
+  return read("index.html")
+    .replace(
+      /<link rel="stylesheet" href="([^"]+)" \/>/g,
+      (_, file) => `<style>\n${read(file)}</style>`
+    )
+    .replace(
+      /<script src="([^"]+)"><\/script>/g,
+      (_, file) => `<script>\n${read(file)}</script>`
+    )
+    .replace(
+      "<body>",
+      () => `<body>\n    <script id="data" type="application/json">${json}</script>`
+    );
+}
+
+function exportGraph(data, file) {
+  const exporter = EXPORTERS.get(path.extname(file).toLowerCase());
+  fs.writeFileSync(file, exporter(data));
+  console.log("Saved to:", file);
 }
 
 function createApp(data) {
@@ -212,6 +257,8 @@ async function main() {
     const data = extract(options);
     if (data === null) {
       process.exitCode = 1;
+    } else if (options.exportTo) {
+      exportGraph(data, options.exportTo);
     } else {
       await serve(data, options);
     }
@@ -225,4 +272,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { createApp, listenOnFreePort, parseArgs };
+module.exports = { createApp, listenOnFreePort, parseArgs, toHTML };
