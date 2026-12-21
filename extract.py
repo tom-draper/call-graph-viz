@@ -1,4 +1,4 @@
-"""Extract a function call graph from a Python file using the ast module.
+"""Extract a function call graph from a Python file or folder using the ast module.
 
 Files are only parsed, never imported or executed.
 """
@@ -7,6 +7,7 @@ import argparse
 import ast
 import builtins
 import json
+import os
 import sys
 import warnings
 from collections import Counter
@@ -33,6 +34,9 @@ BUILTIN_RETURNS = {
 }
 # Base classes that provide no methods worth attributing a call to
 MARKER_BASES = {"object", "abc.ABC", "typing.Protocol", "typing.Generic"}
+# How many imports to follow from the files being analysed
+DEFAULT_DEPTH = 3
+IGNORED_FOLDERS = {"__pycache__", "node_modules", "site-packages"}
 WRAPPER_ANNOTATIONS = {
     f"typing.{n}" for n in ("Optional", "Union", "Annotated", "ClassVar", "Final")
 }
@@ -121,22 +125,71 @@ class Project:
     """Finds local modules relative to a root directory."""
 
     def __init__(self, path, root):
-        path = path.resolve()
+        self.path = path = path.resolve()
+        self.is_folder = path.is_dir()
+        folder = path if self.is_folder else path.parent
         root = root.resolve()
         if not path.is_relative_to(root):
-            root = path.parent
-        self.path = path
+            root = folder
+        # Modules inside a package need to be named relative to its parent
+        while (root / "__init__.py").is_file() and root != root.parent:
+            root = root.parent
         self.root = root
-        parts = path.relative_to(root).with_suffix("").parts
-        self.entry_name = ".".join(parts)
-        self.entry_package = ".".join(parts[:-1])
+        self.folder = self.module_name(folder)
+        self.found = {}
+
+    def module_name(self, path):
+        parts = path.relative_to(self.root).parts
+        if path.suffix == ".py":
+            parts = (*parts[:-1], path.stem)
+        if parts and parts[-1] == "__init__":
+            parts = parts[:-1]
+        return ".".join(parts)
 
     def find(self, name):
-        base = self.root.joinpath(*name.split("."))
-        for path in (base.with_name(base.name + ".py"), base / "__init__.py"):
-            if path.is_file():
-                return path
-        return None
+        if name not in self.found:
+            base = self.root.joinpath(*name.split("."))
+            options = (base.with_name(base.name + ".py"), base / "__init__.py")
+            self.found[name] = next((p for p in options if p.is_file()), None)
+        return self.found[name]
+
+    def is_package(self, name):
+        found = self.find(name) if name else None
+        return found is not None and found.name == "__init__.py"
+
+    def source_files(self):
+        """Return the files to analyse, before following any imports."""
+        if not self.is_folder:
+            return [self.path]
+        files = []
+        for directory, folders, names in os.walk(self.path):
+            directory = Path(directory)
+            folders[:] = sorted(
+                f for f in folders if not self.is_ignored(directory / f)
+            )
+            files += [directory / n for n in sorted(names) if n.endswith(".py")]
+        return files
+
+    def is_ignored(self, folder):
+        """Whether a folder holds dependencies or generated files."""
+        if folder.name.startswith(".") or folder.name in IGNORED_FOLDERS:
+            return True
+        if folder.name in ("build", "dist"):
+            return not (folder / "__init__.py").is_file()
+        return (folder / "pyvenv.cfg").is_file()
+
+    def search_prefixes(self, module):
+        """Return the packages that absolute imports may be relative to."""
+        own = module.name.split(".")
+        if not module.is_package:
+            own.pop()
+        while own and self.is_package(".".join(own)):
+            own.pop()
+        own = ".".join(own)
+        if self.is_folder:
+            return dict.fromkeys((own, self.folder, dotted(self.folder, "src"), ""))
+        # A script's own directory comes first on sys.path
+        return dict.fromkeys((self.folder, own, ""))
 
     def absolute(self, module, name, level):
         """Return the name of an imported module relative to the root directory,
@@ -145,14 +198,25 @@ class Project:
             package = module.name.split(".")
             drop = level - 1 if module.is_package else level
             package = package[: max(len(package) - drop, 0)]
-            return ".".join([*package, *([name] if name else [])]), False
+            return dotted(*package, name), False
         top = name.split(".")[0]
-        # A script's own directory comes first on sys.path
-        if self.entry_package:
-            sibling = f"{self.entry_package}.{top}"
-            if self.find(sibling):
-                return f"{self.entry_package}.{name}", False
-        return name, not self.find(top) and top in sys.stdlib_module_names
+        stdlib = top in sys.stdlib_module_names
+        prefixes = self.search_prefixes(module)
+        for prefix in prefixes:
+            # A module inside a package doesn't replace one in the standard library
+            if self.find(dotted(prefix, top)):
+                if not (stdlib and self.is_package(prefix)):
+                    return dotted(prefix, name), False
+        if not stdlib:
+            for prefix in prefixes:
+                # Packages don't need an __init__.py
+                if self.root.joinpath(*dotted(prefix, top).split(".")).is_dir():
+                    return dotted(prefix, name), False
+        return name, stdlib
+
+
+def dotted(*parts):
+    return ".".join(filter(None, parts))
 
 
 class Collector(ast.NodeVisitor):
@@ -711,25 +775,53 @@ def imported_names(project, module, tree):
                 yield f"{name}.{alias.name}".lstrip(".")
 
 
-def load_modules(path, root, include_imports):
+def load_modules(path, root, depth):
+    """Parse the given file or folder, then the local modules it imports, those
+    that they import, and so on until reaching the depth."""
     project = Project(path, root)
-    entry, tree = load_module(project, project.entry_name, project.path)
-    modules = {entry.name: entry}
-    if include_imports:
-        for name in imported_names(project, entry, tree):
-            found = None if name in modules or name.endswith("*") else project.find(name)
-            if found is None or found == project.path:
-                continue
-            try:
-                modules[name], _ = load_module(project, name, found)
-            except (SyntaxError, ValueError, OSError) as error:
-                print(f"Skipping {found}: {error}", file=sys.stderr)
+    modules = {}
+    failed = set()
+
+    def load(name, file):
+        try:
+            modules[name], tree = load_module(project, name, file)
+            return [(modules[name], tree)]
+        except (SyntaxError, ValueError, OSError) as error:
+            if file == project.path:
+                raise
+            failed.add(name)
+            print(f"Skipping {file}: {error}", file=sys.stderr)
+            return []
+
+    def imports(loaded):
+        for module, tree in loaded:
+            for name in imported_names(project, module, tree):
+                if name in modules or name in failed or name.endswith("*"):
+                    continue
+                file = project.find(name)
+                if file:
+                    yield name, file
+
+    loaded = []
+    for file in project.source_files():
+        loaded += load(project.module_name(file), file)
+    if not modules:
+        raise ValueError("no Python files found")
+    for _ in range(depth):
+        loaded = [entry for name, file in imports(loaded) for entry in load(name, file)]
+    remaining = {name for name, _ in imports(loaded)} if depth else ()
+    if remaining:
+        print(
+            f"Reached import depth {depth}, {len(remaining)} more imported files "
+            "were not included",
+            file=sys.stderr,
+        )
     return modules
 
 
-def extract(path, root=None, include_imports=True, include_stdlib=False):
+def extract(path, root=None, depth=DEFAULT_DEPTH, include_stdlib=False):
     path = Path(path)
-    modules = load_modules(path, Path(root or path.parent), include_imports)
+    modules = load_modules(path, Path(root or path.parent), depth)
     resolver = Resolver(modules)
 
     calls = {}
@@ -760,16 +852,21 @@ def main():
     if sys.version_info < (3, 10):
         sys.exit("Error: Python 3.10 or newer is required")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("path", type=Path, help="Python file to analyse")
+    parser.add_argument("path", type=Path, help="Python file or folder to analyse")
     parser.add_argument("--root", type=Path, help="directory to find imports in")
     parser.add_argument("--output", type=Path, help="defaults to stdout")
-    parser.add_argument("--no-imports", action="store_true")
+    parser.add_argument(
+        "--depth",
+        type=int,
+        default=DEFAULT_DEPTH,
+        help="levels of imports to follow, 0 for none (default: %(default)s)",
+    )
     parser.add_argument("--stdlib", action="store_true")
     args = parser.parse_args()
 
     sys.setrecursionlimit(10_000)
     try:
-        data = extract(args.path, args.root, not args.no_imports, args.stdlib)
+        data = extract(args.path, args.root, args.depth, args.stdlib)
     except (SyntaxError, ValueError, OSError) as error:
         sys.exit(f"Error: could not analyse {args.path}: {error}")
 
