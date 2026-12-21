@@ -4,6 +4,8 @@ const fs = require("fs");
 const path = require("path");
 const express = require("express");
 
+// Only accept connections from this machine
+const HOST = "127.0.0.1";
 const PUBLIC_DIR = path.join(__dirname, "public");
 
 const USAGE = `Usage: call-graph-viz [file or folder] [flags]
@@ -125,7 +127,7 @@ function serve(data) {
   });
   app.use(express.static(PUBLIC_DIR));
 
-  const server = app.listen(port);
+  const server = app.listen(port, HOST);
   server.on("listening", () => {
     console.log("Server started at: http://localhost:" + port);
   });
