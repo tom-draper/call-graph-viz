@@ -10,16 +10,8 @@ Each node is a Python function and the directed connections drawn between them r
 
 Requires Node.js and Python 3.10 or newer. Your code is only parsed, never run.
 
-Install npm dependencies:
-
 ```bash
-npm install
-```
-
-Run the <code>main.js</code> file using node, followed by the path of the Python file to visualise:
-
-```bash
-node main path/to/file.py
+npx call-graph-viz path/to/file.py
 ```
 
 Then open http://localhost:8080. Set the `PORT` environment variable to use a different port.
@@ -32,18 +24,20 @@ Imports are looked up from the directory you run the command in, and from the fi
 If available, include other Python files imported by the specified Python file. Defaults to true.
 
 ```bash
-node main path/to/file.py -imports false
+npx call-graph-viz path/to/file.py -imports false
 ```
 
 #### stdlib flag (Boolean)
 Include functions of the Python Standard Library. Defaults to false.
 
 ```bash
-node main path/to/file.py -stdlib true
+npx call-graph-viz path/to/file.py -stdlib true
 ```
 
-## Tests
+## Development
 
 ```bash
+npm install
+node main path/to/file.py
 npm test
 ```
