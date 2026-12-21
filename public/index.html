@@ -26,7 +26,24 @@
         <input id="hide-external" type="checkbox" />
         Hide external functions
       </label>
-      <details id="classes" open>
+      <details id="connected" hidden>
+        <summary>Most connected</summary>
+        <ul class="names"></ul>
+      </details>
+      <details id="cycles" hidden>
+        <summary>Circular calls</summary>
+        <p class="hint">Functions that can end up calling themselves.</p>
+        <ul class="names"></ul>
+      </details>
+      <details id="uncalled" hidden>
+        <summary>Possibly unused</summary>
+        <p class="hint">
+          No calls were found in the analysed files. They may still be used from
+          elsewhere, or in a way that can't be detected.
+        </p>
+        <ul class="names"></ul>
+      </details>
+      <details id="classes" open hidden>
         <summary>Classes</summary>
         <ul class="names"></ul>
       </details>

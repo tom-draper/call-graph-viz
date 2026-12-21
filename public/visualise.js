@@ -207,12 +207,44 @@ function visualise(data) {
     panel.hidden = false;
   }
 
+  function addSection(id, items) {
+    const section = byId(id);
+    fillList(section.querySelector("ul"), items);
+    section.hidden = items.length === 0;
+  }
+
+  function addFindings() {
+    addSection(
+      "connected",
+      findMostConnected(graph).map(({ node, connections }) =>
+        nodeItem(node.name, connections)
+      )
+    );
+    addSection(
+      "cycles",
+      findCycles(graph).map((group) => {
+        const labels = group.map((name) => graph.nodes.get(name).label);
+        const more = labels.length > 3 ? ", ..." : "";
+        return {
+          text: labels.slice(0, 3).join(", ") + more,
+          title: group.slice(0, 30).join("\n"),
+          count: group.length,
+          onClick: () => (group.length === 1 ? select(group[0]) : showGroup(group)),
+        };
+      })
+    );
+    addSection(
+      "uncalled",
+      allNodes.filter((node) => node.uncalled).map((node) => nodeItem(node.name))
+    );
+  }
+
   function addClasses() {
     const members = [...classes]
       .map(([name, group]) => ({ name, group, label: getLabel(name, name) }))
       .sort((a, b) => a.label.localeCompare(b.label));
-    fillList(
-      byId("classes").querySelector("ul"),
+    addSection(
+      "classes",
       members.map(({ name, group, label }) => ({
         text: label,
         title: name,
@@ -221,7 +253,6 @@ function visualise(data) {
         onClick: () => showGroup(group.map((node) => node.name)),
       }))
     );
-    byId("classes").hidden = members.length === 0;
   }
 
   function addSearch() {
@@ -258,6 +289,7 @@ function visualise(data) {
     });
   }
 
+  addFindings();
   addClasses();
   addSearch();
   const external = allNodes.filter((node) => node.external).length;
