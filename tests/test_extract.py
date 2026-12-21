@@ -1,3 +1,5 @@
+import contextlib
+import io
 import sys
 import tempfile
 import textwrap
@@ -10,15 +12,15 @@ from extract import extract  # noqa: E402
 
 
 class ExtractTest(unittest.TestCase):
-    def graph(self, source, files=None, entry="main.py", newline="\n", **options):
+    def graph(self, source, files=None, entry="main.py", newline="\n", path=None, **options):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for name, text in {entry: source, **(files or {})}.items():
-                path = root / name
-                path.parent.mkdir(parents=True, exist_ok=True)
+                file = root / name
+                file.parent.mkdir(parents=True, exist_ok=True)
                 text = textwrap.dedent(text).replace("\n", newline)
-                path.write_bytes(text.encode())
-            return extract(root / entry, root, **options)
+                file.write_bytes(text.encode())
+            return extract(root / (path or entry), root, **options)
 
     def calls(self, *args, **options):
         return self.graph(*args, **options)["funcCalls"]
@@ -180,7 +182,7 @@ class ExtractTest(unittest.TestCase):
         )
         self.assertEqual(calls["make"], ["Tool"])
 
-        calls = self.calls(source, files, include_imports=False)
+        calls = self.calls(source, files, depth=0)
         self.assertEqual(list(calls), ["f"])
         self.assertIn("helper.assist", calls["f"])
 
@@ -195,6 +197,71 @@ class ExtractTest(unittest.TestCase):
         """
         calls = self.calls(source, files, entry="pkg/main.py")
         self.assertEqual(calls["g"], ["f", "load"])
+
+    def test_import_depth(self):
+        files = {
+            "a.py": "import b\ndef fa(): b.fb()",
+            "b.py": "import c\nimport a\ndef fb(): c.fc()",
+            "c.py": "def fc(): pass",
+        }
+        source = "import a\ndef f(): a.fa()"
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            for depth, expected in enumerate(("f", "f fa", "f fa fb", "f fa fb fc")):
+                calls = self.calls(source, files, depth=depth)
+                self.assertEqual(" ".join(calls), expected)
+        self.assertEqual(stderr.getvalue().count("1 more imported files"), 2)
+
+    def test_reexported_from_package(self):
+        files = {
+            "pkg/__init__.py": "from .tools import make",
+            "pkg/tools.py": "import logging\ndef make(): logging.info(1)",
+            "pkg/logging.py": "def info(x): pass",
+        }
+        calls = self.calls("from pkg import make\ndef f(): make()", files)
+        self.assertEqual(calls, {"f": ["make"], "make": []})
+
+    def test_folder(self):
+        files = {
+            "src/app/__init__.py": "",
+            "src/app/core.py": "from .util import helper\ndef run(): helper()",
+            "src/app/util.py": "import logging\ndef helper(): logging.info(1)",
+            "src/app/logging.py": "",
+            "src/namespace/tool.py": "def tool(): pass",
+            "scripts/go.py": "import extra\ndef go(): extra.more()",
+            "scripts/extra.py": "def more(): pass",
+            ".venv/lib/hidden.py": "def hidden(): pass",
+            "env/pyvenv.cfg": "",
+            "env/hidden2.py": "def hidden2(): pass",
+            "broken.py": "def (",
+        }
+        source = """
+            from app.core import run
+            from namespace.tool import tool
+            def test_run():
+                run()
+                tool()
+        """
+        expected = {
+            "test_run": ["run", "tool"],
+            "run": ["helper"],
+            "helper": [],
+            "tool": [],
+            "go": ["more"],
+            "more": [],
+        }
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            for folder in (".", "project"):
+                nested = {f"{folder}/{name}": text for name, text in files.items()}
+                calls = self.calls(
+                    source, nested, entry=f"{folder}/tests/test_app.py", path=folder
+                )
+                self.assertEqual(calls, expected)
+        self.assertIn("broken.py", stderr.getvalue())
+
+    def test_folder_that_is_a_package(self):
+        files = {"__init__.py": "from .a import f", "a.py": "def f(): pass"}
+        calls = self.calls("from . import f\ndef g(): f()", files, path=".")
+        self.assertEqual(calls, {"f": [], "g": ["f"]})
 
     def test_same_name_in_two_files(self):
         calls = self.calls(

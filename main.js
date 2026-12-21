@@ -60,7 +60,7 @@ function extract({ file, includeImports, includeStdLib }) {
     process.cwd(),
   ];
   if (!includeImports) {
-    args.push("--no-imports");
+    args.push("--depth", "0");
   }
   if (includeStdLib) {
     args.push("--stdlib");
