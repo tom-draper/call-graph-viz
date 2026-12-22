@@ -204,22 +204,6 @@ function assignColours(names) {
   return colours;
 }
 
-function toMermaid(graph) {
-  // Nodes are numbered, as names can include Mermaid's own syntax
-  const escape = (text) => text.replace(/[#"<>&]/g, (c) => `#${c.charCodeAt(0)};`);
-  const ids = new Map([...graph.nodes.keys()].map((name, i) => [name, `n${i}`]));
-  const lines = ["flowchart LR"];
-  for (const node of graph.nodes.values()) {
-    const label = `"${escape(node.label)}"`;
-    lines.push(`  ${ids.get(node.name)}` + (node.external ? `([${label}])` : `[${label}]`));
-  }
-  for (const { from, to, count, implicit } of graph.edges) {
-    const arrow = implicit ? "-.->" : count > 1 ? `-->|${count}|` : "-->";
-    lines.push(`  ${ids.get(from)} ${arrow} ${ids.get(to)}`);
-  }
-  return lines.join("\n") + "\n";
-}
-
 if (typeof module !== "undefined") {
   module.exports = {
     assignColours,
@@ -229,6 +213,5 @@ if (typeof module !== "undefined") {
     findMostConnected,
     getNeighbours,
     search,
-    toMermaid,
   };
 }
