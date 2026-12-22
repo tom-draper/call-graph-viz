@@ -4,11 +4,11 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const express = require("express");
-const { buildGraph, toMermaid } = require("./public/graph.js");
+const { buildGraph, toMermaid } = require("./call_graph_viz/public/graph.js");
 
 // Only accept connections from this machine
 const HOST = "127.0.0.1";
-const PUBLIC_DIR = path.join(__dirname, "public");
+const PUBLIC_DIR = path.join(__dirname, "call_graph_viz", "public");
 
 const USAGE = `Usage: call-graph-viz [file or folder] [flags]
 
@@ -113,7 +113,7 @@ function parseArgs(args) {
 function extract({ target, includeImports, includeStdLib, depth }) {
   // Return the call graph of a file or folder as JSON, or null if it can't be analysed
   const args = [
-    path.join(__dirname, "extract.py"),
+    path.join(__dirname, "call_graph_viz", "extract.py"),
     path.resolve(target),
     "--root",
     process.cwd(),
