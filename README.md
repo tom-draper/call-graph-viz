@@ -26,7 +26,7 @@ Imports are looked up from the directory you run the command in, and from the fi
 - Click a function to show only its callers and the functions it calls. Press Esc to show everything again.
 - Press `/` to search by name.
 - Hover over a function to see its full name, location and number of calls.
-- Functions with a dashed outline are external, meaning they are defined outside of the analysed code. They can be hidden.
+- Functions with a dashed outline are external, meaning they are defined outside of the analysed code. They can be hidden, and start hidden in graphs of more than 300 functions.
 - The sidebar lists the most connected functions, circular calls, possibly unused functions and classes.
 
 Possibly unused functions are only a hint. Python can call functions in ways that can't be seen without running the code.
