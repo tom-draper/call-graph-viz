@@ -7,8 +7,8 @@ import unittest
 import urllib.request
 from pathlib import Path
 
-from call_graph_viz.cli import create_server_on_free_port, parse_args
-from call_graph_viz.export import to_html, to_mermaid
+from callgrapy.cli import create_server_on_free_port, parse_args
+from callgrapy.export import to_html, to_mermaid
 
 
 class ParseArgsTest(unittest.TestCase):

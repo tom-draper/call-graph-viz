@@ -1,6 +1,6 @@
-# Call Graph Visualiser
+# Callgrapy
 
-A Python function call graph visualiser tool to help you visualise the complexity and structure of your Python programs.
+A Python call graph visualiser to help you visualise the complexity and structure of your Python programs.
 
 Each node is a Python function and the directed connections drawn between them represent function calls. The thickness of the connection represents the number of times the function call is made. Nodes are colour coded by the class they belong to.
 
@@ -11,11 +11,11 @@ Each node is a Python function and the directed connections drawn between them r
 Requires Python 3.10 or newer, with nothing else to install. Your code is only parsed, never run.
 
 ```bash
-uvx call-graph-viz path/to/file.py
-uvx call-graph-viz path/to/folder
+uvx callgrapy path/to/file.py
+uvx callgrapy path/to/folder
 ```
 
-Without a path it analyses the current folder. `pipx run call-graph-viz` works the same way, or install it with `pip install call-graph-viz`.
+Without a path it analyses the current folder. `pipx run callgrapy` works the same way, or install it with `pip install callgrapy`.
 
 The graph opens in your browser at http://localhost:8080, or the next free port. It works offline and can only be reached from your own machine.
 
@@ -42,13 +42,13 @@ Possibly unused functions are only a hint. Python can call functions in ways tha
 | `--export FILE` | Save the graph to a file instead of starting a server. The extension sets the format: `.html` for a page that works on its own, `.mmd` for [Mermaid](https://mermaid.js.org), or `.json`. |
 
 ```bash
-uvx call-graph-viz path/to/file.py --depth 1 --export graph.html
+uvx callgrapy path/to/file.py --depth 1 --export graph.html
 ```
 
 ## Development
 
 ```bash
-python3 -m call_graph_viz path/to/file.py
+python3 -m callgrapy path/to/file.py
 python3 -m unittest discover tests
 node --test tests/graph.test.js
 ```

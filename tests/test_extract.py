@@ -5,7 +5,7 @@ import textwrap
 import unittest
 from pathlib import Path
 
-from call_graph_viz.extract import extract
+from callgrapy.extract import extract
 
 
 class ExtractTest(unittest.TestCase):
