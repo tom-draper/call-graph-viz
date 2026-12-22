@@ -195,7 +195,17 @@ class Project:
         # A script's own directory comes first on sys.path
         return dict.fromkeys((self.folder, own, ""))
 
-    def absolute(self, module, name, level):
+    def project_prefixes(self, module):
+        """Return the packages that imports may be relative to when the module is
+        part of a project nested inside the root directory, nearest first."""
+        folders = module.name.split(".")[:-1]
+        for length in range(len(folders), 0, -1):
+            folder = ".".join(folders[:length])
+            if not self.is_package(folder):
+                yield folder
+                yield dotted(folder, "src")
+
+    def absolute(self, module, name, level, members=()):
         """Return the name of an imported module relative to the root directory,
         and whether it belongs to the standard library."""
         if level:
@@ -212,10 +222,16 @@ class Project:
                 if not (stdlib and self.is_package(prefix)):
                     return dotted(prefix, name), False
         if not stdlib:
-            for prefix in prefixes:
-                # Packages don't need an __init__.py
-                if self.root.joinpath(*dotted(prefix, top).split(".")).is_dir():
+            nested = list(self.project_prefixes(module))
+            for prefix in nested:
+                if self.find(dotted(prefix, top)):
                     return dotted(prefix, name), False
+            for prefix in dict.fromkeys((*nested, *prefixes)):
+                # Packages don't need an __init__.py, but a folder that only shares
+                # its name with an installed package isn't what was imported
+                local = dotted(prefix, name)
+                if any(map(self.find, (local, *(f"{local}.{m}" for m in members)))):
+                    return local, False
         return name, stdlib
 
 
@@ -424,7 +440,10 @@ class Collector(ast.NodeVisitor):
             )
 
     def visit_ImportFrom(self, node):
-        name, stdlib = self.project.absolute(self.module, node.module, node.level)
+        members = [alias.name for alias in node.names]
+        name, stdlib = self.project.absolute(
+            self.module, node.module, node.level, members
+        )
         for alias in node.names:
             if alias.name == "*":
                 self.module.star_imports.append(name)
@@ -802,7 +821,8 @@ def imported_names(project, module, tree):
             for alias in node.names:
                 yield project.absolute(module, alias.name, 0)[0]
         elif isinstance(node, ast.ImportFrom):
-            name, _ = project.absolute(module, node.module, node.level)
+            members = [alias.name for alias in node.names]
+            name, _ = project.absolute(module, node.module, node.level, members)
             if name:
                 yield name
             for alias in node.names:
