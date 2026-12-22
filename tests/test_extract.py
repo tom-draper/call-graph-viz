@@ -195,6 +195,36 @@ class ExtractTest(unittest.TestCase):
         calls = self.calls(source, files, entry="pkg/main.py")
         self.assertEqual(calls["g"], ["f", "load"])
 
+    def test_project_inside_the_folder(self):
+        for package in ({"app/src/app/__init__.py": ""}, {}):
+            with self.subTest(package=package):
+                calls = self.calls(
+                    "def helper(): pass",
+                    {
+                        **package,
+                        "app/tests/test_a.py": """
+                            from app.core import helper
+                            def test_a(): helper()
+                        """,
+                    },
+                    entry="app/src/app/core.py",
+                    path=".",
+                )
+                self.assertEqual(calls, {"helper": [], "test_a": ["helper"]})
+
+    def test_folder_named_like_an_installed_package(self):
+        calls = self.calls(
+            """
+            from flask import Flask
+            import flask.views
+            def create(): return Flask(flask.views.View())
+            """,
+            {"examples/flask/other.py": ""},
+            entry="examples/flask/app.py",
+            path=".",
+        )
+        self.assertCountEqual(calls["create"], ["flask.Flask", "flask.views.View"])
+
     def test_import_depth(self):
         files = {
             "a.py": "import b\ndef fa(): b.fb()",
