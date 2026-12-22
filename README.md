@@ -1,4 +1,4 @@
-# Callgrapy
+# callgrapy
 
 A Python call graph visualiser to help you visualise the complexity and structure of your Python programs.
 
