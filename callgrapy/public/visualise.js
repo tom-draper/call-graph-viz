@@ -110,7 +110,7 @@ function visualise(data) {
       edges: {
         arrows: { to: { enabled: true, scaleFactor: 0.5 } },
         scaling: { min: 1, max: 7 },
-        smooth: graph.edges.length < 1500,
+        smooth: { type: "curvedCW", roundness: 0.12 },
       },
       interaction: {
         hover: true,
