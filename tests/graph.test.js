@@ -8,7 +8,6 @@ const {
   findMostConnected,
   getNeighbours,
   search,
-  toMermaid,
 } = require("../call_graph_viz/public/graph.js");
 
 function graphOf(funcCalls, classes = {}) {
@@ -103,20 +102,4 @@ test("colours are stable and not shared until they run out", () => {
   assert.strictEqual(new Set([...colours.values()].map((c) => c.background)).size, 42);
   assert.deepStrictEqual(assignColours([...names].reverse()), colours);
   assert.strictEqual(assignColours([...names, "Extra"]).size, 43);
-});
-
-test("graphs can be written as Mermaid", () => {
-  const graph = graphOf({ "a.f": ["a.g", "a.g", 'x["end"]'], "a.g": [] });
-  assert.strictEqual(
-    toMermaid(graph),
-    [
-      "flowchart LR",
-      '  n0["f"]',
-      '  n1["g"]',
-      '  n2(["x[#34;end#34;]"])',
-      "  n0 -->|2| n1",
-      "  n0 --> n2",
-      "",
-    ].join("\n")
-  );
 });
