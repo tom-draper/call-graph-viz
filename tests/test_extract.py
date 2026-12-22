@@ -1,14 +1,11 @@
 import contextlib
 import io
-import sys
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "call_graph_viz"))
-
-from extract import extract  # noqa: E402
+from call_graph_viz.extract import extract
 
 
 class ExtractTest(unittest.TestCase):
