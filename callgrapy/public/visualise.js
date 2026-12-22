@@ -1,6 +1,9 @@
 const FUNCTION_COLOUR = { background: "#94a3b8", border: "#64748b" };
 const EXTERNAL_COLOUR = { background: "#f8fafc", border: "#94a3b8" };
 
+const LARGE_GRAPH = 300; // Nodes
+const LABEL_SIZE = 14;
+
 const byId = (id) => document.getElementById(id);
 
 function element(tag, className, text) {
@@ -53,6 +56,10 @@ function describeNode(node) {
   ].join("\n");
 }
 
+function connections(node) {
+  return countCalls(node) + node.callees.size;
+}
+
 function visualise(data) {
   const graph = buildGraph(data);
   const allNodes = [...graph.nodes.values()];
@@ -68,19 +75,39 @@ function visualise(data) {
         : colour;
   };
 
+  // External functions start hidden in large graphs. They are left out of the
+  // layout too, which makes it quicker and groups the program's own functions.
+  const external = allNodes.filter((node) => node.external);
+  const internalCount = allNodes.length - external.length;
+  const isLarge = allNodes.length > LARGE_GRAPH;
+  const startHidden = isLarge && external.length > 0 && internalCount > 0;
+  byId("hide-external").checked = startHidden;
+  const isLeftOut = (node) => startHidden && node.external;
+  const unconnected = isLarge ? findUnconnected(graph, startHidden) : new Set();
+  const isLaidOut = (node) => !isLeftOut(node) && !unconnected.has(node.name);
+  const laidOutCount = allNodes.filter(isLaidOut).length;
+
+  // The square root stops one very common function from dwarfing the rest
+  const mostConnections = Math.max(1, ...allNodes.map(connections));
+  const sizeOf = (node) => 8 + 26 * Math.sqrt(connections(node) / mostConnections);
+
   const nodes = new vis.DataSet(
     allNodes.map((node) => ({
       id: node.name,
       label: node.label,
       title: describeNode(node),
-      value: countCalls(node) + node.callees.size,
+      size: sizeOf(node),
       color: { ...colourOf(node), highlight: colourOf(node) },
       shapeProperties: { borderDashes: node.external ? [3, 3] : false },
+      hidden: isLeftOut(node),
+      physics: isLaidOut(node),
     }))
   );
   const edges = new vis.DataSet(
     graph.edges.map((edge, id) => ({
       id,
+      hidden: isLeftOut(graph.nodes.get(edge.to)),
+      physics: !isLeftOut(graph.nodes.get(edge.to)),
       from: edge.from,
       to: edge.to,
       value: edge.count,
@@ -104,8 +131,9 @@ function visualise(data) {
       nodes: {
         shape: "dot",
         borderWidth: 1.5,
-        scaling: { min: 8, max: 34, label: { min: 13, max: 22 } },
-        font: { color: "#1e293b", strokeWidth: 3, strokeColor: "#ffffff" },
+        // Labels too small to read are not drawn
+        scaling: { label: { enabled: false, drawThreshold: 7, maxVisible: 26 } },
+        font: { size: LABEL_SIZE, color: "#1e293b", strokeWidth: 3, strokeColor: "#ffffff" },
       },
       edges: {
         arrows: { to: { enabled: true, scaleFactor: 0.5 } },
@@ -118,8 +146,10 @@ function visualise(data) {
         hideEdgesOnDrag: graph.edges.length > 1500,
       },
       physics: {
-        barnesHut: { springLength: 110, avoidOverlap: 0.2 },
-        stabilization: { iterations: allNodes.length > 1000 ? 150 : 500 },
+        barnesHut: { springLength: 110, avoidOverlap: 0.2, centralGravity: isLarge ? 0.6 : 0.3 },
+        stabilization: {
+          iterations: Math.max(100, Math.min(500, Math.round(100_000 / Math.max(1, laidOutCount)))),
+        },
       },
     }
   );
@@ -127,15 +157,49 @@ function visualise(data) {
   // Only part of the graph is shown while something is in focus
   let focus = null; // The names to show, and the selected function if any
 
+  const byConnections = [...allNodes].sort((a, b) => connections(b) - connections(a));
+
+  function fittedScale(names) {
+    // Roughly how far the view zooms out to fit these nodes
+    const positions = Object.values(network.getPositions(names));
+    const { clientWidth, clientHeight } = byId("network");
+    const extent = (axis) => {
+      const values = positions.map((position) => position[axis]);
+      return Math.max(...values) - Math.min(...values) + 100;
+    };
+    return positions.length > 0
+      ? Math.min(clientWidth / extent("x"), clientHeight / extent("y"))
+      : 1;
+  }
+
   function updateVisible() {
     const hideExternal = byId("hide-external").checked;
+    // What was asked for is shown, even if it's external
+    const isChosen = (name) => focus && (focus.selected ?? name) === name;
     const isVisible = (node) =>
       (!focus || focus.names.has(node.name)) &&
-      (!hideExternal || !node.external || node.name === focus?.selected);
+      (!hideExternal || !node.external || isChosen(node.name));
     const visible = new Set(allNodes.filter(isVisible).map((node) => node.name));
 
+    const readableSize = Math.max(LABEL_SIZE, 11 / fittedScale([...visible]));
+    const positions = network.getPositions([...visible]);
+    const readable = pickLabels(
+      byConnections
+        .filter(({ name }) => visible.has(name))
+        .map((node) => ({
+          name: node.name,
+          text: node.label,
+          x: positions[node.name].x,
+          y: positions[node.name].y + sizeOf(node), // Labels are below their node
+        })),
+      readableSize
+    );
     nodes.update(
-      allNodes.map(({ name }) => ({ id: name, hidden: !visible.has(name) }))
+      allNodes.map((node) => ({
+        id: node.name,
+        hidden: !visible.has(node.name),
+        font: { size: readable.has(node.name) ? readableSize : LABEL_SIZE },
+      }))
     );
     edges.update(
       graph.edges.map(({ from, to }, id) => {
@@ -292,10 +356,9 @@ function visualise(data) {
   addFindings();
   addClasses();
   addSearch();
-  const external = allNodes.filter((node) => node.external).length;
   byId("summary").textContent =
-    plural(allNodes.length - external, "function") +
-    (external ? ` and ${external} external` : "");
+    plural(internalCount, "function") +
+    (external.length ? ` and ${external.length} external` : "");
   byId("hide-external").addEventListener("change", updateVisible);
   byId("show-all").addEventListener("click", showAll);
   network.on("click", ({ nodes: [name] }) => {
@@ -313,11 +376,11 @@ function visualise(data) {
   const finish = () => {
     network.setOptions({ physics: false });
     status.hidden = allNodes.length > 0;
-    if (focus) {
-      updateVisible();
-    } else {
-      network.fit();
+    nodes.update(placeUnconnected([...unconnected], network.getPositions()));
+    if (startHidden) {
+      nodes.update(placeExternal(graph, network.getPositions()));
     }
+    updateVisible();
   };
   network.once("stabilizationIterationsDone", finish);
 }
