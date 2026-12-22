@@ -33,7 +33,7 @@ def export_file(text):
 
 
 def parse_args(args=None):
-    parser = argparse.ArgumentParser(prog="call-graph-viz", description=__doc__)
+    parser = argparse.ArgumentParser(prog="callgrapy", description=__doc__)
     parser.add_argument(
         "path",
         nargs="?",

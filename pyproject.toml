@@ -3,9 +3,9 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-name = "call-graph-viz"
+name = "callgrapy"
 version = "1.0.0"
-description = "Visualise the function call graph of a Python program"
+description = "Python call graph visualiser: explore the function calls of a program in the browser"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -21,7 +21,7 @@ classifiers = [
 Repository = "https://github.com/tom-draper/call-graph-viz"
 
 [project.scripts]
-call-graph-viz = "call_graph_viz.cli:main"
+callgrapy = "callgrapy.cli:main"
 
 [tool.hatch.build.targets.sdist]
-include = ["call_graph_viz", "tests"]
+include = ["callgrapy", "tests"]

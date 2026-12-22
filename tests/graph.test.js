@@ -8,7 +8,7 @@ const {
   findMostConnected,
   getNeighbours,
   search,
-} = require("../call_graph_viz/public/graph.js");
+} = require("../callgrapy/public/graph.js");
 
 function graphOf(funcCalls, classes = {}) {
   // Everything that makes a call is defined, as are the given classes
