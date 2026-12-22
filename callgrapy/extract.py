@@ -8,6 +8,7 @@ import ast
 import builtins
 import json
 import os
+import re
 import sys
 import warnings
 from collections import Counter
@@ -36,6 +37,17 @@ BUILTIN_RETURNS = {
 MARKER_BASES = {"object", "abc.ABC", "typing.Protocol", "typing.Generic"}
 # Decorators that don't affect how a function gets called
 PLAIN_DECORATORS = {"staticmethod", "classmethod", "property", "override"}
+# Names that frameworks look for, so nothing in the code calls them
+FRAMEWORK_FUNCTIONS = re.compile(
+    r"test.*|pytest_\w+|(setup|teardown)_(module|function)|lambda_handler"
+)
+FRAMEWORK_METHODS = re.compile(
+    r"test.*|(setup|teardown)_(class|method)"
+    # Falcon resources, then Django, Falcon and Scrapy middleware
+    r"|on_(get|post|put|patch|delete|head|options|websocket)(_\w+)?"
+    r"|process_(request|response|resource|view|exception|template_response"
+    r"|startup|shutdown|item|spider_input|spider_output|spider_exception)(_async)?"
+)
 # How many imports to follow from the files being analysed
 DEFAULT_DEPTH = 3
 IGNORED_FOLDERS = {"__pycache__", "node_modules", "site-packages"}
@@ -917,7 +929,9 @@ def find_uncalled(modules, resolver, calls):
                 continue
             name = scope.node.name
             is_special = name.startswith("__") and name.endswith("__")
-            if is_special or name.startswith("test"):
+            is_method = scope.parent.kind == "class"
+            expected = FRAMEWORK_METHODS if is_method else FRAMEWORK_FUNCTIONS
+            if is_special or expected.fullmatch(name):
                 continue
             # Decorators often register a function to be called elsewhere
             decorators = {getattr(d, "id", None) for d in scope.node.decorator_list}
@@ -925,7 +939,7 @@ def find_uncalled(modules, resolver, calls):
                 continue
             if any(not is_within(user, scope) for user in mentions.get(name, ())):
                 continue
-            if scope.parent.kind == "class" and resolver.has_external_base(scope.parent):
+            if is_method and resolver.has_external_base(scope.parent):
                 continue
             uncalled.append(resolver.name(scope))
     return list(dict.fromkeys(uncalled))

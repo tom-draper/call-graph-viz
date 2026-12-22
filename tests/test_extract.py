@@ -388,6 +388,24 @@ class ExtractTest(unittest.TestCase):
             data["uncalled"], ["Plain.unused_method", "unused", "recursive"]
         )
 
+    def test_functions_called_by_frameworks_are_not_uncalled(self):
+        data = self.graph("""
+            def pytest_configure(config): pass
+            def setup_module(): pass
+            def on_get(): pass
+            class Resource:
+                def on_get(self, req, resp): pass
+                def on_post_item(self, req, resp): pass
+                def on_getting(self): pass
+            class Middleware:
+                def process_request(self, req, resp): pass
+                def process_payment(self): pass
+        """)
+        self.assertEqual(
+            data["uncalled"],
+            ["on_get", "Resource.on_getting", "Middleware.process_payment"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
