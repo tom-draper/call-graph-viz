@@ -6,7 +6,11 @@ const {
   countCalls,
   findCycles,
   findMostConnected,
+  findUnconnected,
   getNeighbours,
+  pickLabels,
+  placeExternal,
+  placeUnconnected,
   search,
 } = require("../callgrapy/public/graph.js");
 
@@ -102,4 +106,35 @@ test("colours are stable and not shared until they run out", () => {
   assert.strictEqual(new Set([...colours.values()].map((c) => c.background)).size, 42);
   assert.deepStrictEqual(assignColours([...names].reverse()), colours);
   assert.strictEqual(assignColours([...names, "Extra"]).size, 43);
+});
+
+test("external functions are placed around their callers", () => {
+  const graph = graphOf({ f: ["x", "y"], g: ["x"], "": ["z"] });
+  const placed = placeExternal(graph, { f: { x: 100, y: 0 }, g: { x: 0, y: 900 } });
+  const [x, y, z] = placed;
+  assert.deepStrictEqual(placed.map(({ id }) => id), ["x", "y", "z"]);
+  assert.ok(Math.hypot(x.x - 50, x.y - 450) < 100); // Between both callers
+  assert.ok(Math.hypot(y.x - 100, y.y) < 100);
+  assert.ok(Math.hypot(z.x, z.y) > 900);
+});
+
+test("unconnected functions are placed below the rest", () => {
+  const graph = graphOf({ a: ["b"], b: [], alone: ["alone", "print"] });
+  assert.deepStrictEqual([...findUnconnected(graph, true)], ["alone"]);
+  assert.deepStrictEqual([...findUnconnected(graph, false)], []);
+  const [placed] = placeUnconnected(["alone"], {
+    a: { x: 0, y: 0 },
+    b: { x: 100, y: 50 },
+    alone: { x: 0, y: 9000 },
+  });
+  assert.deepStrictEqual(placed, { id: "alone", x: 50, y: 190 });
+});
+
+test("labels that would overlap an earlier one are left out", () => {
+  const labels = [
+    { name: "first", text: "first", x: 0, y: 0 },
+    { name: "covered", text: "covered", x: 9, y: 9 },
+    { name: "far", text: "far", x: 0, y: 99 },
+  ];
+  assert.deepStrictEqual([...pickLabels(labels, 14)], ["first", "far"]);
 });

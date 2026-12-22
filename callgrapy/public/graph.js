@@ -204,6 +204,92 @@ function assignColours(names) {
   return colours;
 }
 
+function findUnconnected(graph, ignoreExternal) {
+  // Functions without a line to any other function
+  const unconnected = new Set();
+  for (const node of graph.nodes.values()) {
+    const others = [...node.callers.keys(), ...node.callees.keys()].filter(
+      (name) => name !== node.name && !(ignoreExternal && graph.nodes.get(name).external)
+    );
+    if (others.length === 0 && !(ignoreExternal && node.external)) {
+      unconnected.add(node.name);
+    }
+  }
+  return unconnected;
+}
+
+function placeUnconnected(names, positions) {
+  // Put these functions in rows below the rest of the graph
+  const SPACING = 70;
+  const ignored = new Set(names);
+  const placed = Object.entries(positions).filter(([name]) => !ignored.has(name));
+  const range = (axis) =>
+    placed.reduce(
+      ([low, high], [, position]) => [
+        Math.min(low, position[axis]),
+        Math.max(high, position[axis]),
+      ],
+      [0, 0]
+    );
+  const [left, right] = range("x");
+  const [, bottom] = range("y");
+  const columns = Math.max(
+    Math.ceil(Math.sqrt(names.length)),
+    Math.floor((right - left) / SPACING) + 1
+  );
+  const start = (left + right - (Math.min(columns, names.length) - 1) * SPACING) / 2;
+  return names.map((id, i) => ({
+    id,
+    x: start + (i % columns) * SPACING,
+    y: bottom + 2 * SPACING + Math.floor(i / columns) * SPACING,
+  }));
+}
+
+function pickLabels(labels, size) {
+  // Choose the labels that fit without overlapping, preferring earlier ones
+  const picked = [];
+  for (const { name, text, x, y } of labels) {
+    const box = { name, x, y, width: text.length * size * 0.6, height: size * 1.5 };
+    const overlaps = (other) =>
+      Math.abs(x - other.x) < (box.width + other.width) / 2 &&
+      Math.abs(y - other.y) < box.height;
+    if (!picked.some(overlaps)) {
+      picked.push(box);
+    }
+  }
+  return new Set(picked.map(({ name }) => name));
+}
+
+function placeExternal(graph, positions) {
+  // Put each external function in the middle of the functions that call it, or
+  // around the edge of the graph if it's only called from outside of a function.
+  // Those with the same callers spiral outwards.
+  const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+  const nodes = [...graph.nodes.values()];
+  const radius = nodes
+    .filter((node) => !node.external)
+    .map(({ name }) => Math.hypot(positions[name].x, positions[name].y))
+    .reduce((a, b) => Math.max(a, b), 0);
+  const placed = new Map(); // Callers to the number of functions around them
+  return nodes
+    .filter((node) => node.external)
+    .map(({ name, callers }) => {
+      const around = [...callers.keys()].map((caller) => positions[caller]);
+      const mean = (axis) =>
+        around.reduce((sum, position) => sum + position[axis], 0) / (around.length || 1);
+      const key = [...callers.keys()].sort().join("\n");
+      const index = placed.get(key) ?? 0;
+      placed.set(key, index + 1);
+      const distance = around.length > 0 ? 60 * Math.sqrt(index + 1) : radius + 150;
+      const angle = index * GOLDEN_ANGLE;
+      return {
+        id: name,
+        x: mean("x") + distance * Math.cos(angle),
+        y: mean("y") + distance * Math.sin(angle),
+      };
+    });
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     assignColours,
@@ -211,7 +297,11 @@ if (typeof module !== "undefined") {
     countCalls,
     findCycles,
     findMostConnected,
+    findUnconnected,
     getNeighbours,
+    pickLabels,
+    placeExternal,
+    placeUnconnected,
     search,
   };
 }
