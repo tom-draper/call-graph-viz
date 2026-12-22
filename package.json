@@ -11,8 +11,8 @@
     "call-graph-viz": "main.js"
   },
   "files": [
-    "extract.py",
-    "public/"
+    "call_graph_viz/extract.py",
+    "call_graph_viz/public/"
   ],
   "engines": {
     "node": ">=18"
