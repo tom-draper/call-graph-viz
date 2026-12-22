@@ -8,14 +8,16 @@ Each node is a Python function and the directed connections drawn between them r
 
 ## Usage
 
-Requires Node.js and Python 3.10 or newer. Your code is only parsed, never run.
+Requires Python 3.10 or newer, with nothing else to install. Your code is only parsed, never run.
 
 ```bash
-npx call-graph-viz path/to/file.py
-npx call-graph-viz path/to/folder
+uvx call-graph-viz path/to/file.py
+uvx call-graph-viz path/to/folder
 ```
 
-The graph opens in your browser at http://localhost:8080, or the next free port. Set the `PORT` environment variable to use a specific port. It works offline and can only be reached from your own machine.
+Without a path it analyses the current folder. `pipx run call-graph-viz` works the same way, or install it with `pip install call-graph-viz`.
+
+The graph opens in your browser at http://localhost:8080, or the next free port. It works offline and can only be reached from your own machine.
 
 Imports are looked up from the directory you run the command in, and from the file's own directory.
 
@@ -29,47 +31,26 @@ Imports are looked up from the directory you run the command in, and from the fi
 
 Possibly unused functions are only a hint. Python can call functions in ways that can't be seen without running the code.
 
-### Command Line Arguments
+### Options
 
-#### imports flag (Boolean)
-If available, include other Python files imported by the specified Python file. Defaults to true.
-
-```bash
-npx call-graph-viz path/to/file.py -imports false
-```
-
-#### depth flag (Number)
-How many levels of imports to follow. Defaults to 3.
+| Option | Description |
+| --- | --- |
+| `--depth N` | Levels of imports to follow. `0` analyses only the given files. Defaults to 3. |
+| `--stdlib` | Include functions of the Python Standard Library. |
+| `--no-open` | Don't open the browser. It only opens by default when run in a terminal. |
+| `--port N` | Serve on this port instead of 8080 or the next free one. |
+| `--export FILE` | Save the graph to a file instead of starting a server. The extension sets the format: `.html` for a page that works on its own, `.mmd` for [Mermaid](https://mermaid.js.org), or `.json`. |
 
 ```bash
-npx call-graph-viz path/to/file.py -depth 1
-```
-
-#### stdlib flag (Boolean)
-Include functions of the Python Standard Library. Defaults to false.
-
-```bash
-npx call-graph-viz path/to/file.py -stdlib true
-```
-
-#### open flag (Boolean)
-Open the graph in the browser. Defaults to true when run in a terminal.
-
-```bash
-npx call-graph-viz path/to/file.py -open false
-```
-
-#### export flag (File)
-Save the graph to a file instead of starting a server. The format depends on the extension: `.html` for a page that works on its own, `.mmd` for [Mermaid](https://mermaid.js.org), or `.json`.
-
-```bash
-npx call-graph-viz path/to/file.py -export graph.html
+uvx call-graph-viz path/to/file.py --depth 1 --export graph.html
 ```
 
 ## Development
 
 ```bash
-npm install
-node main path/to/file.py
-npm test
+python3 -m call_graph_viz path/to/file.py
+python3 -m unittest discover tests
+node --test tests/graph.test.js
 ```
+
+The page's JavaScript tests need Node.js. Nothing else does.
